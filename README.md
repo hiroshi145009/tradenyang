@@ -1,5 +1,5 @@
 # AgentVault
-HashKey Chain용 AI Vault Curator 개발 환경. 현재 API와 화면은 로컬에서 실행하며, DEX와 에이전트는 Mock이다.
+HashKey Chain용 AI Vault Curator 개발 환경. HSKSwap 분석 화면은 메인넷에서 읽은 값을 표시한다. 에이전트와 실행 어댑터는 Mock이다.
 
 ## Windows에서 시작하기
 
@@ -23,7 +23,19 @@ npm.cmd run backend
 Invoke-RestMethod http://127.0.0.1:3001/health
 ```
 
-## 검증
+## HSKSwap 유동성 분석
+
+위의 두 개발 서버를 함께 실행하고 http://127.0.0.1:5173 에 접속한다. 처음 열 때 한 번 조회하며 Refresh로 최신 블록을 다시 읽는다. 세 API는 한 블록의 결과를 공유한다. 일반 요청의 캐시는 15초이며, 수동 갱신은 진행 중이거나 방금 완료된 조회(1초 이내)를 합친다. RPC 장애 시에는 15초 후 다시 시도한다.
+
+| GET 경로 (기본 http://127.0.0.1:3001) | 결과 |
+|---|---|
+| `/api/liquidity/pool` | 가격, 토큰 주소·잔액, 활성 L, 수수료·틱, 오라클 상태와 TVL |
+| `/api/liquidity/depth` | 양방향 9개 규모별 입력·출력, 평균가, 충격, 초기화 틱 통과 수와 최종 가격 |
+| `/api/liquidity/distribution` | 현재 틱 주변의 구간별 가격과 활성 L |
+
+RPC는 루트 환경 변수 `HASHKEY_MAINNET_RPC_URL`로 변경한다. 기본 페어·수수료·Factory·Quoter·주문 크기·분포 범위는 `backend/src/blockchain/hskSwap.ts`에 모았다. USD 피드가 유효기간을 넘기면 해당 평가를 생략한다. [실측 결과와 계산식](docs/LIQUIDITY_ANALYSIS.md)
+
+## 빌드와 테스트
 
 ```powershell
 npm.cmd run build
