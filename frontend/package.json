@@ -1,0 +1,20 @@
+{
+  "name": "@agentvault/frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "vite": "^7",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "vitest": "^3.2.4"
+  }
+}

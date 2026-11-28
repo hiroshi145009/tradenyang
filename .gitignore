@@ -1,0 +1,13 @@
+node_modules/
+dist/
+artifacts/
+cache/
+coverage/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.log
+*.tsbuildinfo

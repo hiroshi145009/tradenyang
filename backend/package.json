@@ -1,0 +1,17 @@
+{
+  "name": "@agentvault/backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=../.env --import tsx src/server.ts",
+    "build": "tsc",
+    "test": "tsx --test test/*.test.ts",
+    "rpc:check": "node --env-file-if-exists=../.env --import tsx src/blockchain/check.ts"
+  },
+  "dependencies": {
+    "viem": "^2"
+  },
+  "devDependencies": {
+    "tsx": "^4"
+  }
+}

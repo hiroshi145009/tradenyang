@@ -1,0 +1,24 @@
+{
+  "name": "agentvault",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "frontend",
+    "backend",
+    "contracts"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "frontend": "npm run dev -w frontend",
+    "backend": "npm run dev -w backend",
+    "build": "npm run build --workspaces",
+    "test": "npm test --workspaces",
+    "rpc:check": "npm run rpc:check -w backend"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3",
+    "@types/node": "^22"
+  }
+}

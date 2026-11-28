@@ -1,0 +1,7 @@
+html { color-scheme: dark; background: #101b1b; color: #e8f2ed; font: 16px/1.5 "Inter", system-ui, sans-serif; }
+main { max-width: 880px; margin: auto; padding: 32px clamp(20px, 5vw, 64px); }
+header, dl div { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #39504a; padding: 16px 0; }
+header { font-weight: 700; }
+header span, dt { color: #9dc1af; }
+h1 { font-size: clamp(2.6rem, 8vw, 5rem); line-height: 1.1; letter-spacing: -.05em; margin: 14vh 0 0; }
+dl { margin-top: 48px; }

@@ -1,0 +1,13 @@
+{
+  "name": "@agentvault/contracts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "hardhat build",
+    "test": "hardhat test solidity"
+  },
+  "devDependencies": {
+    "hardhat": "~3.1.0",
+    "solc": "0.8.28"
+  }
+}
