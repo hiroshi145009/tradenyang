@@ -1,5 +1,6 @@
 {
-  "name": "agentvault",
+  "name": "tradenyang",
+  "description": "An AI-powered onchain trading agent that discovers trading opportunities, analyzes liquidity and execution costs, and optimizes trades across DEXs.",
   "private": true,
   "type": "module",
   "workspaces": [

@@ -1,12 +1,23 @@
-# AgentVault
-HashKey Chain용 AI Vault Curator 개발 환경. HSKSwap 분석 화면은 메인넷에서 읽은 값을 표시한다. 에이전트와 실행 어댑터는 Mock이다.
+# TradeNyang (매매냥이)
+
+*Your Purr-fect AI Trading Agent.*
+
+An AI-powered onchain trading agent that discovers trading opportunities, analyzes liquidity and execution costs, and optimizes trades across DEXs.
+
+현재 HSKSwap Liquidity Analyzer는 HashKey 메인넷의 WHSK/USDT 풀을 읽어 주문 규모별 견적, 수수료 효과와 가격 충격을 비교한다. 에이전트와 실행 어댑터는 Mock으로 동작한다. 여러 DEX의 견적 비교와 거래 최적화는 향후 개발 목표다.
 
 ## Windows에서 시작하기
 
-Node.js 22.16.0, npm 10.9.2 기준. PowerShell에서 아래 명령을 실행한다.
+Node.js 22.16.0, npm 10.9.2 기준. [GitHub 저장소](https://github.com/hiroshi145009/tradenyang)를 처음 받는 경우 아래 명령으로 복제한다. 기존 체크아웃은 그대로 사용할 수 있다.
 
 ```powershell
-cd C:\dev\agentvault
+git clone https://github.com/hiroshi145009/tradenyang.git
+cd tradenyang
+```
+
+저장소 루트에서 PowerShell을 열고 실행한다. Windows에서 프로젝트 폴더를 옮겼다면 `npm.cmd ci`가 새 경로에 워크스페이스 링크를 다시 만든다.
+
+```powershell
 npm.cmd ci
 npm.cmd run frontend
 ```

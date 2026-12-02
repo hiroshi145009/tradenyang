@@ -1,6 +1,6 @@
-# AgentVault 개발 지침
+# TradeNyang 개발 지침
 
-- C:\dev\agentvault 안의 npm workspaces에서 작업한다. Windows 로컬 환경을 사용한다.
+- Windows 로컬에서 이 저장소의 npm workspaces 안에서 작업한다.
 - 시장 데이터 수집, AI 제안, 리스크 승인, 실행 어댑터의 책임을 분리한다. 현재 어댑터는 모의 실행만 제공한다.
 - 외부 네트워크 검증에는 viem Public Client와 읽기 전용 RPC를 사용한다.
 - 온체인 배포, 토큰 승인, 송금, 실제 거래 또는 자동 거래는 별도 명시적 승인이 필요하다.
