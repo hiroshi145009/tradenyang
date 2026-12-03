@@ -2,6 +2,8 @@
 
 *Your Purr-fect AI Trading Agent.*
 
+처음 방문하셨다면 실제 견적 예시로 매매냥이 사용법을 살펴보세요. [프로젝트 소개와 첫 견적 조회](docs/PROJECT_OVERVIEW.md)
+
 한국어 대시보드나 평소 사용하는 AI에서 HashKey 메인넷의 HSKSwap V3 풀을 검색하고 거래 비용을 비교할 수 있다. 토큰 주소와 수수료 티어는 Factory에서 검증한다. 대시보드와 Streamable HTTP MCP는 같은 viem Public Client와 QuoterV2를 사용한다. 포트폴리오와 거래 초안에는 별도의 자산·위험 정책을 적용하며, 실행 어댑터는 모의 실행을 제공한다.
 
 ## Windows에서 시작하기
