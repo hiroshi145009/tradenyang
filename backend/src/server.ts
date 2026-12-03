@@ -1,8 +1,14 @@
 import { createServer } from 'node:http';
 import { failure, getAnalysis } from './market-data/liquidity.js';
+import { createMcpHandler, mcpConfig } from './mcp/http.js';
+import { handlePoolApi } from './pool-api.js';
 
 const port = Number(process.env.PORT ?? 3001);
-createServer(async (req, res) => {
+const host = process.env.HOST || '127.0.0.1';
+const handleMcp = createMcpHandler(mcpConfig(process.env));
+createServer({ requestTimeout: 30_000, headersTimeout: 15_000 }, async (req, res) => {
+  if (req.url === '/mcp') return handleMcp(req, res);
+  if (/^\/api\/pools(?:$|[/?])/.test(req.url ?? '')) return handlePoolApi(req, res);
   const route = req.url?.match(/^\/api\/liquidity\/(pool|depth|distribution)(\?refresh=1)?$/);
   const section = route?.[1];
   if (req.method === 'GET' && (section === 'pool' || section === 'depth' || section === 'distribution')) {
@@ -19,5 +25,5 @@ createServer(async (req, res) => {
   }
   const healthy = req.method === 'GET' && req.url === '/health';
   res.writeHead(healthy ? 200 : 404, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(healthy ? { status: 'ok', mode: 'mock' } : { error: 'Not found' }));
-}).listen(port, '127.0.0.1', () => console.log('TradeNyang API listening on port', port));
+  res.end(JSON.stringify(healthy ? { status: 'ok', mode: 'mock', executionMode: 'mock', marketData: 'mainnet-read-only', mcp: '/mcp' } : { error: 'Not found' }));
+}).listen(port, host, () => console.log('TradeNyang API and MCP listening on port', port));

@@ -1,16 +1,25 @@
 # 시스템 구조
 
-브라우저는 Vite 프록시를 통해 Node HTTP 서버의 /api/liquidity/pool, /depth, /distribution을 조회해 메인넷 유동성을 표시한다. 세 경로는 /api/liquidity 아래에 있다. GET /health는 기존 Mock 환경의 상태를 반환한다.
+브라우저는 Node HTTP 서버의 `/api/pools`에서 풀을 검색하고 `/api/pools/{주소}/analysis`와 `/quote`에서 상세 분석과 견적을 조회한다. 기존 `/api/liquidity/{pool,depth,distribution}`은 WHSK/USDT 기본 풀을 제공한다. AI 클라이언트는 같은 서버의 `/mcp`에서 공식 SDK의 Streamable HTTP 전송을 사용한다. 브라우저와 MCP가 같은 카탈로그·스냅샷·Quoter 계산을 사용한다.
 
 | 백엔드 모듈 | 현재 책임 |
 |---|---|
 | market-data | Mock 관측값 공급 및 독립적인 메인넷 유동성 스냅샷 수집·계산 |
-| strategies | Proposal 타입 소유. 전략 규칙 확장 위치 |
+| mcp | 요청별 SDK 서버, 접근 제어, 도구 스키마, 입력 명확화, 결과와 오류 직렬화 |
+| strategies | Proposal 타입 및 지원 자산·예산·위험 조건별 읽기 전용 포트폴리오 시나리오 |
 | agents | TradingAgent가 관측값으로 hold 제안 생성. 추후 OpenAI 구현 교체 지점 |
-| risk | RiskEngine이 제안을 독립 검토하고 hold만 승인 |
-| execution | DexAdapter가 승인된 제안을 받아 모의 결과 반환 |
+| risk | 기존 RiskEngine은 모의 hold를 검토하고, 거래 초안 정책은 별도로 수량·유동성·가격 충격·최소 수령량·잔액을 검사 |
+| execution | 기존 DexAdapter의 모의 실행 및 인증 지갑별 거래 초안 보관·만료 |
 | blockchain | 네트워크별 토큰, HSKSwap 배포·오라클·분석 설정, 읽기용 ABI |
 
-모듈 연결 순서는 관측 → 제안 → 리스크 검토 → 승인 시 모의 실행이다. 백엔드 테스트가 이 경로와 거절 사례를 검증한다. 서버에는 거래 엔드포인트나 백그라운드 주문 작업이 없다.
+모의 에이전트 경로는 관측 → 제안 → 리스크 검토 → 모의 실행으로 이어진다. 거래 초안은 인증 주체 확인 → 블록 고정 견적·잔액·allowance 읽기 → 리스크 검토 → 메모리 보관 순서다. 같은 지갑·블록·조건의 재시도에는 활성 초안 ID를 다시 반환한다. 서버에는 서명·주문 제출 엔드포인트나 백그라운드 주문 작업이 없다.
 
-contracts는 독립 workspace이며 로컬 Solidity 예제로 도구 체인만 검사한다. Vault 자산 보관 및 권한 모델 설계는 다음 단계다.
+고정 블록의 Factory 등록, 연결된 컨트랙트, 토큰 순서와 decimals를 확인한 다음 잔액·오라클·틱·견적을 읽고 블록 해시를 대조한다. 깊이표·분포는 필요한 요청만 계산한다. 지갑별 잔액은 인증된 MCP가 요청 시 읽으며 공유하는 시장 스냅샷에 보관하지 않는다. 거래 규모는 십진 문자열로 받고 최소 수령량은 출력 토큰의 최소 단위에서 내림한다.
+
+`hsk-index.ts`는 Subgraph와 Factory의 `PoolCreated` 이력을 페이지별로 읽는다. Factory 이력의 최근 구간은 RPC 로그로 이어 붙이고, 다음 갱신 때는 이전 블록 해시를 확인한 뒤 새 이벤트만 추가한다. `hsk-catalog.ts`가 중복 주소를 합치고 같은 블록의 `Factory.getPool`로 등록을 확인한다. 목록 계산은 동시 요청끼리 공유하며 최대 60초간 캐시한다. Subgraph만 응답하면 전체 범위 검증을 부분 상태로 표시하고, Factory만 응답하면 과거 거래량이 비어 있는 목록을 반환한다.
+
+`direct-quotes.ts`는 입력·출력 토큰의 주소가 같은 직접 풀만 골라 한 블록에서 수수료 티어별로 요청을 시뮬레이션한다. 예상 수령량은 출력 토큰의 정수 최소 단위로 비교한다. 실패한 경로와 성공한 경로를 구분한다. 카탈로그 장애 시 기존에 검증된 기본 페어의 견적만 부분 범위로 제공한다. 포트폴리오 후보와 초안의 허용 토큰은 별도 정책에서 주소로 관리한다.
+
+HTTPS는 앞단 프록시가 담당한다. `/mcp`는 세션 ID를 발급하지 않는 stateless 전송이다. HTTP POST마다 origin·Host·인증·호출 한도를 확인하고 요청별 서버를 닫는다. AI 클라이언트는 도구 결과의 `NEEDS_CLARIFICATION`을 자연어 질문으로 전달한다.
+
+contracts는 독립 workspace이며 로컬 Solidity 예제로 도구 체인만 검사한다. 현재 단일 풀 견적은 기존 Quoter로 충분하다. 서명 거래를 도입할 때 직접 Router를 호출하면 추가 자금 보관·승인 표면이 작다. 전용 실행 컨트랙트는 온체인 정책과 이벤트를 제공할 수 있으나 Router 허용 목록, 승인 범위, 만료와 최소 수령량을 별도로 검증·감사해야 한다. 자체 컨트랙트의 배포 여부와 해커톤 요건은 별도로 추적한다. [참가 조건](HACKATHON_REQUIREMENTS.md)

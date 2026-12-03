@@ -23,6 +23,8 @@ export const abi = parseAbi([
   'function ticks(int24) view returns (uint128,int128,uint256,uint256,int56,uint160,uint32,bool)',
   'function tickBitmap(int16) view returns (uint256)',
   'function decimals() view returns (uint8)', 'function balanceOf(address) view returns (uint256)',
+  'function symbol() view returns (string)', 'function name() view returns (string)',
+  'function allowance(address owner,address spender) view returns (uint256)',
   'function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)',
   'function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96) params) returns (uint256,uint160,uint32,uint256)'
 ]);

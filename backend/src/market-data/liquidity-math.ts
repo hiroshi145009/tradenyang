@@ -1,3 +1,10 @@
+export function blockFreshness(blockTime: string, now = Date.now()) {
+  const maxBlockAgeSeconds = 120;
+  const ageSeconds = Math.floor((now - Date.parse(blockTime)) / 1000);
+  const staleBlock = !Number.isFinite(ageSeconds) || ageSeconds > maxBlockAgeSeconds || ageSeconds < -30;
+  return { ageSeconds, maxBlockAgeSeconds, staleBlock };
+}
+
 export function executionMetrics(input: number, output: number, spotOutPerIn: number, fee: number) {
   const ratio = output / (input * spotOutPerIn);
   if (!(ratio > 0 && Number.isFinite(ratio))) throw Error('Invalid quote');
