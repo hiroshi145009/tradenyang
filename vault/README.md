@@ -2,14 +2,12 @@
 
 This folder holds the contracts, agent and research behind TradeNyang's trading vault. It was developed in [hajinmo0725-max/gongjeong-hsk](https://github.com/hajinmo0725-max/gongjeong-hsk). Run every command below from this folder.
 
-한국어 설명서: [docs/OVERVIEW.md](docs/OVERVIEW.md) (두 프로젝트를 함께 설명한다)
+한국어 설명서: [docs/OVERVIEW.md](docs/OVERVIEW.md). 제출작 전체 설명은 [저장소 README](../README.md)에 있다.
 
 A trading agent on HSK Chain that has to **earn** its permission to trade, and loses it when its
-forecasts stop being better than chance. Entry for the HSK Chain Horizon Hackathon · Seoul, Track 1
-(AI Agent Trading).
+forecasts stop being better than chance. Part of TradeNyang, the entry for the HSK Chain Horizon Hackathon · Seoul, Track 1 (AI Agent Trading).
 
-Status: contracts, deployment script and agent are complete and tested end to end on a local chain.
-The dashboard is in progress. See `docs/STATUS.md` (Korean) for the current state.
+Status: contracts, deployment script and agent are complete and tested on a local chain and a mainnet fork. Not on mainnet at submission time.
 
 ## Idea
 
@@ -46,7 +44,7 @@ The agent can never withdraw. The owner always can.
 | `agent/run.py` | One agent cycle: resolve, forecast, optionally trade |
 | `script/local/e2e.sh` | Runs the agent against a local chain with real Uniswap V3 |
 | `research/` | Read-only data collector, backtest and gate simulation |
-| `tradenyang/` | TradeNyang: pool analytics and an MCP server (by hiroshi145009), extended with tools that read this vault |
+| `../backend/`, `../frontend/` | TradeNyang: pool analytics, MCP server and dashboard (by hiroshi145009), with tools that read this vault |
 | `data/` | 45 days of pool history and reference prices |
 
 ## What the data said

@@ -1,3 +1,5 @@
+> 이 문서는 gongjeong-hsk 레포의 작업 기록을 옮긴 것이다. 메인넷 배포와 에이전트 운영 워크플로(`deploy`, `agent`)는 gongjeong-hsk 레포에 있다.
+
 # 진행 상황 (HSK Chain Horizon Seoul 해커톤)
 
 이 문서는 작업을 이어받는 사람이나 세션이 레포만 보고 상황을 파악할 수 있도록 유지한다.

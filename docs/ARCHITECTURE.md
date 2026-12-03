@@ -23,3 +23,16 @@
 HTTPS는 앞단 프록시가 담당한다. `/mcp`는 세션 ID를 발급하지 않는 stateless 전송이다. HTTP POST마다 origin·Host·인증·호출 한도를 확인하고 요청별 서버를 닫는다. AI 클라이언트는 도구 결과의 `NEEDS_CLARIFICATION`을 자연어 질문으로 전달한다.
 
 contracts는 독립 workspace이며 로컬 Solidity 예제로 도구 체인만 검사한다. 현재 단일 풀 견적은 기존 Quoter로 충분하다. 서명 거래를 도입할 때 직접 Router를 호출하면 추가 자금 보관·승인 표면이 작다. 전용 실행 컨트랙트는 온체인 정책과 이벤트를 제공할 수 있으나 Router 허용 목록, 승인 범위, 만료와 최소 수령량을 별도로 검증·감사해야 한다. 자체 컨트랙트의 배포 여부와 해커톤 요건은 별도로 추적한다. [참가 조건](HACKATHON_REQUIREMENTS.md)
+
+## 온체인 금고와 에이전트 (`vault/`)
+
+거래 실행과 리스크 통제는 `vault/`의 금고 컨트랙트 `QCVault`가 맡는다. 에이전트는 2시간마다 WHSK/USDT 풀의 하락·보합·상승 확률을 금고에 제출하고, 금고는 만기 시각의 풀 TWAP으로 결과를 확정해 Brier 점수로 채점한다. 금고는 단측 t 검정으로 에이전트에게 거래 한도를 열어 주고, CUSUM 관리도로 성적을 감시하다가 한계를 넘으면 에이전트를 정지시킨다. 에이전트 키로는 출금할 수 없다.
+
+이 서버는 `backend/src/vault/qc-vault.ts`에서 viem으로 금고를 읽고, `backend/src/mcp/vault-tools.ts`의 MCP 도구 두 개로 결과를 제공한다. 서버는 금고에 쓰지 않는다. 금고 주소는 `QC_VAULT_ADDRESS`, RPC는 `QC_VAULT_RPC_URL`로 지정한다.
+
+| 구성 요소 | 위치 | 책임 |
+|---|---|---|
+| 금고 | `vault/src/QCVault.sol`, `vault/src/libraries/QCStats.sol` | 예측 기록, 채점, 자격 심사, 관리도, 거래 한도와 리스크 검사, HSKSwap SwapRouter02 호출 |
+| 에이전트 | `vault/agent/run.py` | 만기 라운드 확정, 다음 예측 제출, 한도 안의 거래, 기록 파일 작성 |
+| 배포 | `vault/script/Deploy.s.sol` | 메인넷 기본 정책으로 금고 배포 |
+| 검증 자료 | `vault/research/`, `vault/data/` | 45일 풀 기록 수집, 백테스트, 심사 규칙 리플레이 |

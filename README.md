@@ -2,24 +2,99 @@
 
 *Your Purr-fect AI Trading Agent.*
 
+**HSK Chain Horizon Hackathon · Seoul — Track 1: AI Agent Trading**
+
+TradeNyang is an AI trading agent for HSKSwap that has to **earn its permission to trade on-chain**, and loses it when its forecasts stop beating the baseline. Users talk to it in Korean or English through any MCP-capable AI client (Claude, Codex) or the Korean dashboard.
+
+- Korean overview of the whole project: [vault/docs/OVERVIEW.md](vault/docs/OVERVIEW.md)
+- Demo video: linked on the DoraHacks BUIDL page
+
+## The idea
+
+Agent vaults usually limit *how much* an agent may trade: position caps, stop-losses, slippage limits. None of them asks whether the agent is any good. An agent with no edge trades inside its limits forever and bleeds fees.
+
+TradeNyang puts that question on-chain, using the two tools a factory uses on a production process: **acceptance testing** before an agent may trade size, and a **control chart** that halts it when its skill fades.
+
+## How it is built
+
+```
+ AI client (Claude, Codex) ──MCP──┐
+ Korean dashboard ────────HTTP────┤
+                                  ▼
+                    TradeNyang server (backend/)                 Agent (vault/agent/)
+                    pool search · quotes · liquidity             forecasts every 2 h,
+                    portfolio scenarios · trade drafts           trades inside its cap
+                    vault status · round history                         │
+                                  │ reads                                │ signs
+                                  ▼                                      ▼
+             HSK Chain mainnet: HSKSwap V3 pools, QuoterV2,   QCVault (vault/src/QCVault.sol)
+             SwapRouter02  ◀──────────────────────────────────  scores forecasts on the pool TWAP,
+                                                                t test gate, CUSUM monitor
+```
+
+| Part | Folder | What it does |
+| --- | --- | --- |
+| Conversational layer | `backend/`, `frontend/` | MCP server and Korean dashboard. Searches HSKSwap pools, compares quotes across fee tiers with the on-chain QuoterV2, analyses liquidity, builds portfolio scenarios and short-lived trade drafts, and reads the vault's status and round history. |
+| On-chain vault (Gongjeong, 공정) | `vault/` | `QCVault.sol` holds the funds and decides what the agent may do. The agent forecasts, the vault scores and qualifies it. |
+| Agent | `vault/agent/` | Every two hours: resolve the round that is due, commit the next forecast with a hash of its inputs, and trade only inside the cap the vault grants. |
+
+### The qualification gate
+
+1. Every two hours the agent commits a probability forecast (down, flat, up) for the HSKSwap WHSK/USDT pool.
+2. The vault reads the pool's own TWAP at the horizon and scores the forecast with the Brier score, next to a baseline that only knows past outcome frequencies.
+3. At two looks, a one-sided t test decides whether the agent beats the baseline. A look waits for enough rounds in which the price actually moved. Passing unlocks a 20% trading tier, then the full tier. Before that the agent has a 5% probation allowance.
+4. After qualification, a CUSUM chart watches the same scores. When it crosses its limit the agent is halted and can only reduce exposure until the owner requalifies it.
+
+The agent cannot improve its record by choosing what gets scored: it may not trade while a round is open, the outcome is read from the pool oracle at the horizon itself, and a round left unresolved is booked as a loss. The agent key can never withdraw.
+
+## Track 1 requirements
+
+| Requirement in the brief | Where it is |
+| --- | --- |
+| Monitor markets and analyse on-chain data | `backend/`: Factory pool discovery, QuoterV2 quotes, tick distribution and depth at a pinned block. `vault/research/`: 45 days of pool swaps |
+| Identify signals | `vault/agent/`: forecaster using the gap between the pool and a reference venue, momentum and flow |
+| Spot spread opportunities | `compare_swap_quotes` across fee tiers; the forecaster's main input is the pool-to-reference spread |
+| Execute orders autonomously | `vault/agent/run.py` swaps through HSKSwap SwapRouter02 via the vault |
+| Strict risk control and stop-loss | `QCVault.sol`: qualification tiers, per-trade cap under an immutable ceiling, cooldown, spot-vs-TWAP deviation guard, slippage floor, daily loss limit, permissionless stop price |
+| Conversational interface for positions and P&L, adjusting size, frequency, risk, assets | MCP tools `get_agent_vault_status` and `get_agent_vault_rounds`; dashboard chat in `vault/docs/index.html` turns change requests into an owner-signed transaction |
+
+## What testing on real data showed
+
+We collected 45 days of HSKSwap WHSK/USDT swaps and replayed the rules over them (`vault/research/`).
+
+- One address makes 95% of the pool's swaps, and daily volume is about 0.2% of the pool's value. On this market nobody can honestly show sustained profit, so the gate measures forecasting skill.
+- Our first gate could be passed with no skill: against an empty baseline, a no-skill forecaster passed 55–75% of the time. With the baseline starting from history and a look waiting for rounds with real price moves, it passes 0–11% of the time.
+- On 204 rounds the forecaster had not seen, it earned the full tier at round 67 and was halted by the control chart at round 192. Two no-skill forecasters never qualified.
+
+## Verification
+
+| Check | Result |
+| --- | --- |
+| Vault unit tests on unmodified Uniswap V3 bytecode (`vault/`, `forge test`) | 54 passed |
+| Agent end to end on a local chain (`vault/script/local/e2e.sh`) | passed |
+| Vault against the live HSKSwap pool, router and USDT on a mainnet fork (`vault-fork` workflow) | passed |
+| Backend tests including the vault tools (`npm test -w backend`) | 38 passed |
+
+## Status
+
+- The vault is **not on HSK Chain mainnet at submission time**. The rules require mainnet deployment for teams selected for the demo; the deployment script (`vault/script/Deploy.s.sol`) is ready and has been run against a mainnet fork. We will deploy if selected.
+- Not audited. The chat reads the vault; it does not execute trades.
+- The forecaster's edge is small. It may stay unqualified on mainnet. That is the mechanism working.
+
+## Team
+
+- TradeNyang server and dashboard: [hiroshi145009](https://github.com/hiroshi145009)
+- Vault, agent and research: [hajinmo0725-max](https://github.com/hajinmo0725-max) (developed in [gongjeong-hsk](https://github.com/hajinmo0725-max/gongjeong-hsk))
+
+---
+
+## 한국어 안내
+
 처음 방문하셨다면 실제 견적 예시로 매매냥이 사용법을 살펴보세요. [프로젝트 소개와 첫 견적 조회](docs/PROJECT_OVERVIEW.md)
 
+온체인 금고와 에이전트, 자격 심사 방식, 실제 풀 기록으로 한 검증은 [금고 설명서](vault/docs/OVERVIEW.md)에 한국어로 정리되어 있다.
+
 한국어 대시보드나 평소 사용하는 AI에서 HashKey 메인넷의 HSKSwap V3 풀을 검색하고 거래 비용을 비교할 수 있다. 토큰 주소와 수수료 티어는 Factory에서 검증한다. 대시보드와 Streamable HTTP MCP는 같은 viem Public Client와 QuoterV2를 사용한다. 포트폴리오와 거래 초안에는 별도의 자산·위험 정책을 적용하며, 실행 어댑터는 모의 실행을 제공한다.
-
-## 온체인 금고 Gongjeong (`vault/`)
-
-`vault/` 폴더에는 에이전트에게 거래 권한을 통계로 심사해서 주고 회수하는 금고 컨트랙트(`QCVault.sol`), 에이전트, 배포 스크립트, 실제 HSKSwap 풀 45일 기록으로 한 검증이 들어 있다. 이 MCP 서버의 `get_agent_vault_status`, `get_agent_vault_rounds` 도구가 이 금고를 읽는다. 금고 주소는 `QC_VAULT_ADDRESS`로 지정한다. 한국어 설명은 [vault/docs/OVERVIEW.md](vault/docs/OVERVIEW.md)에 있다.
-
-| 이름 | 용도 |
-|---|---|
-| `get_agent_vault_status` | 에이전트의 자격 단계, 예측 성적(평균 점수 차와 t 통계량), 다음 심사 조건, 현재 거래 한도, 금고 가치, 지금 위험을 늘리는 거래를 할 수 없는 이유 |
-| `get_agent_vault_rounds` | 최근 라운드별 예측 확률, 기준선, 결과, 점수 차 (최신순) |
-
-```powershell
-cd vault
-npm.cmd ci
-forge test
-```
 
 ## Windows에서 시작하기
 
@@ -77,6 +152,8 @@ claude mcp add --transport http tradenyang http://127.0.0.1:3001/mcp
 | `analyze_wallet_portfolio` | 인증된 MCP에서 공개 주소의 두 토큰 잔액·집중도 조회. 모든 보유 토큰의 USD 피드가 유효할 때만 지원 자산 합계·비중을 반환. 매입원가·거래 이력·손익은 미지원 |
 | `prepare_trade` | 지갑별 자격 증명을 가진 요청에서 선택 경로, 양방향 토큰, 수량, 허용 슬리피지, 잔액과 Router allowance를 확인한 뒤 거래 초안 생성 |
 | `get_trade_status` | 같은 지갑 자격 증명으로 초안 ID를 조회해 `PREPARED` 또는 `EXPIRED` 확인. 다른 소유자와 기록이 없는 ID는 `NOT_FOUND` |
+| `get_agent_vault_status` | `vault/`의 금고를 읽어 에이전트의 자격 단계, 예측 성적(평균 점수 차와 t 통계량), 다음 심사 조건, 현재 거래 한도, 금고 가치, 지금 위험을 늘리는 거래를 할 수 없는 이유를 반환. 금고 주소는 `QC_VAULT_ADDRESS` 또는 `vaultAddress` 인자로 지정 |
+| `get_agent_vault_rounds` | 금고에 기록된 최근 라운드별 예측 확률, 기준선, 결과, 점수 차를 최신순으로 반환 |
 
 보수 시나리오는 USDT를 유지한다. 균형·성장 시나리오는 WHSK 예산 비중 30%·60%에서 시작해 위험 성향·기간·유동성 선호로 제한한다. 교환이 필요하면 직접 풀을 비교해 수수료 포함 가격 충격이 1%를 넘거나 입력 수량이 풀의 해당 토큰 잔액의 1%를 넘는 후보를 제외한다. 남은 후보 중 예상 수령량이 가장 큰 경로를 표시한다. 예산 배분은 시나리오이며 최대 손실을 보장하지 않는다.
 
@@ -92,6 +169,8 @@ claude mcp add --transport http tradenyang http://127.0.0.1:3001/mcp
 4. “WHSK/USDT 풀에서 1,000 USDT의 견적과 50 bps 허용 시 최소 수령량을 알려줘.”
 5. “HashKey Chain에서 1,000 USDT로 보수적인 포트폴리오를 제안해 줘.”
 6. 지갑별 자격 증명을 구성한 인스턴스에서 “HashKey Chain에서 100 USDT를 WHSK로 바꾸는 초안을 준비해 줘. 허용 슬리피지는 50 bps야.”라고 요청한다. 같은 연결에서 초안 ID로 상태를 확인할 수 있다.
+7. 금고 주소를 설정한 인스턴스에서 “에이전트 금고 상태 알려줘. 지금 왜 거래를 못 해?”라고 요청한다.
+8. “금고의 최근 예측 라운드 5개와 각 라운드의 점수를 보여줘.”
 
 2026-12-03 KST, 로컬 서버를 연결한 공식 SDK와 Codex CLI에서 체인 177, 블록 `30943148`을 확인했다. 당시 Quoter의 1,000 USDT 예상 수령량은 `12372.002533180609894386 WHSK`, 50 bps 최소 수령량은 `12310.142520514706844914 WHSK`였다. HSK/USD 피드는 만료되어 TVL이 비어 있었다. 이 수치는 해당 블록의 재현 기록이다. [검증 블록](https://hsk.blockscout.com/block/30943148)
 
@@ -122,7 +201,7 @@ MCP 접근을 제한하려면 `MCP_ACCESS=bearer`와 서버 환경 변수 `MCP_B
 
 ### 배포와 실행 범위
 
-현재 검증한 주소는 로컬 개발 서버다. 공개 HTTPS 배포 및 호스팅된 Claude·ChatGPT에서의 실연결, 온체인 주문 제출·영수증 추적, 자체 컨트랙트 배포는 후속 단계다. 외부 체인, 브리지, DODO 경로와 가스비 차감 후 최적 경로 비교도 지원 범위 밖이다.
+현재 검증한 주소는 로컬 개발 서버다. 공개 HTTPS 배포와 호스팅된 Claude·ChatGPT에서의 실연결은 후속 단계다. 이 서버의 거래 초안 기능은 주문을 제출하지 않는다. 온체인 거래는 `vault/`의 에이전트가 금고 컨트랙트를 통해 실행하며, 금고의 메인넷 배포는 데모팀으로 선정되면 진행한다. 외부 체인, 브리지, DODO 경로와 가스비 차감 후 최적 경로 비교도 지원 범위 밖이다.
 
 ## HSKSwap 유동성 분석
 
@@ -147,6 +226,14 @@ RPC는 루트 환경 변수 `HASHKEY_MAINNET_RPC_URL`로 변경한다. 기본 �
 npm.cmd run build
 npm.cmd test
 npm.cmd run rpc:check
+```
+
+금고 컨트랙트와 에이전트는 `vault/` 폴더에서 별도로 테스트한다. Foundry와 Python 3이 필요하다.
+
+```powershell
+cd vault
+npm.cmd ci
+forge test
 ```
 
 개별 실행은 `npm.cmd run build -w frontend`, `npm.cmd test -w backend`, `npm.cmd run build -w contracts`, `npm.cmd test -w contracts` 형식이다. Solidity 테스트는 로컬 시뮬레이터에서 실행한다. RPC 검사는 각 네트워크의 체인 ID와 최신 블록을 조회한다.

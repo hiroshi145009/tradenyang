@@ -1,5 +1,7 @@
 # 프로젝트 설명서: Gongjeong과 Saem
 
+> 이 문서는 [hajinmo0725-max/gongjeong-hsk](https://github.com/hajinmo0725-max/gongjeong-hsk)에서 작성한 설명서를 그대로 옮긴 것이다. 제출작 TradeNyang에서는 이 문서의 Gongjeong이 `vault/` 폴더의 온체인 금고에 해당한다. Saem은 별도 프로젝트이며 이 저장소에 포함되지 않았다. 아래에서 레포 경로는 gongjeong-hsk 기준이다.
+
 이 문서는 HSK Chain Horizon Hackathon · Seoul에 내려고 만든 두 프로젝트를 처음 보는 팀원에게 설명하려고 썼다.
 작성 시점은 2026-12-03 오전이다. 코드와 검증은 끝났고, 메인넷 배포는 아직 하지 않았다.
 
