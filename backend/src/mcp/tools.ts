@@ -9,6 +9,7 @@ import { describePool, market, MarketInputError, resolvePoolToken, swapQuote } f
 import { planPortfolio, portfolioInput } from '../strategies/portfolio.js';
 import { analyzeWallet } from '../market-data/wallet-portfolio.js';
 import { draftInput, prepareTrade, type TradeContext } from '../execution/trade-drafts.js';
+import { registerVaultTools } from './vault-tools.js';
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 const chainId = z.number().int().positive().describe('HashKey Mainnet is chain 177.').optional();
@@ -48,6 +49,7 @@ async function run(action: () => Promise<CallToolResult>): Promise<CallToolResul
 }
 
 export function registerTools(server: McpServer, read = getMarketSnapshot, walletAccess = false, tradeContext?: TradeContext, access: PoolAccess = poolAccess) {
+  registerVaultTools(server);
   if (tradeContext) {
     server.registerTool('prepare_trade', {
       description: 'Create a short-lived HSKSwap draft for the authenticated wallet. Checks its balance, allowance, exact quote and risk limits. Approval and wallet signing are required for any future execution.',

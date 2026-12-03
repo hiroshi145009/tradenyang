@@ -1,0 +1,16 @@
+{
+  "collectedAt": 1795945165,
+  "days": 45,
+  "headBlock": 30799016,
+  "headTs": 1795945167,
+  "startBlock": 28855016,
+  "startTs": 1792057167,
+  "blockTimeDriftSeconds": 0,
+  "swaps": 3409,
+  "liquidityEvents": 3,
+  "finalLogStep": 5000,
+  "logFailures": 2,
+  "cex_gate": "error: HTTP Error 400: Bad Request",
+  "cex_kucoin": 12957,
+  "cex_mexc": 500
+}

@@ -6,6 +6,21 @@
 
 한국어 대시보드나 평소 사용하는 AI에서 HashKey 메인넷의 HSKSwap V3 풀을 검색하고 거래 비용을 비교할 수 있다. 토큰 주소와 수수료 티어는 Factory에서 검증한다. 대시보드와 Streamable HTTP MCP는 같은 viem Public Client와 QuoterV2를 사용한다. 포트폴리오와 거래 초안에는 별도의 자산·위험 정책을 적용하며, 실행 어댑터는 모의 실행을 제공한다.
 
+## 온체인 금고 Gongjeong (`vault/`)
+
+`vault/` 폴더에는 에이전트에게 거래 권한을 통계로 심사해서 주고 회수하는 금고 컨트랙트(`QCVault.sol`), 에이전트, 배포 스크립트, 실제 HSKSwap 풀 45일 기록으로 한 검증이 들어 있다. 이 MCP 서버의 `get_agent_vault_status`, `get_agent_vault_rounds` 도구가 이 금고를 읽는다. 금고 주소는 `QC_VAULT_ADDRESS`로 지정한다. 한국어 설명은 [vault/docs/OVERVIEW.md](vault/docs/OVERVIEW.md)에 있다.
+
+| 이름 | 용도 |
+|---|---|
+| `get_agent_vault_status` | 에이전트의 자격 단계, 예측 성적(평균 점수 차와 t 통계량), 다음 심사 조건, 현재 거래 한도, 금고 가치, 지금 위험을 늘리는 거래를 할 수 없는 이유 |
+| `get_agent_vault_rounds` | 최근 라운드별 예측 확률, 기준선, 결과, 점수 차 (최신순) |
+
+```powershell
+cd vault
+npm.cmd ci
+forge test
+```
+
 ## Windows에서 시작하기
 
 Node.js 22.16.0, npm 10.9.2 기준. [GitHub 저장소](https://github.com/hiroshi145009/tradenyang)를 처음 받는 경우 아래 명령으로 복제한다. 기존 체크아웃은 그대로 사용할 수 있다.

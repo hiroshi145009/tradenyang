@@ -1,0 +1,26 @@
+name: vault-test
+on:
+  push:
+    branches: [main]
+    paths: ["vault/**", ".github/workflows/vault-test.yml"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  forge:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vault
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: forge build --sizes
+      - run: forge test -vv
+      - name: Agent end to end on a local chain
+        run: bash script/local/e2e.sh
