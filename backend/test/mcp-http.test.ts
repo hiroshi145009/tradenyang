@@ -137,7 +137,12 @@ test('wallet bearer credentials isolate trade drafts across HTTP requests on a p
     const firstTools = (await first.listTools()).tools.map(tool => tool.name);
     for (const name of ['get_trade_status', 'prepare_trade', 'analyze_wallet_portfolio']) assert.ok(firstTools.includes(name));
     const args = { chainId: 177, tokenIn: 'USDT', tokenOut: 'WHSK', amountIn: '100', slippageToleranceBps: 50 };
-    const prepared = (await first.callTool({ name: 'prepare_trade', arguments: args }, CallToolResultSchema)).structuredContent!;
+    const intent = (await first.callTool({ name: 'analyze_trade_intent', arguments: { intent: 'direct_order', tokenIn: 'USDT',
+      tokenOut: 'WHSK', amountIn: '100', slippageToleranceBps: 50 } }, CallToolResultSchema)).structuredContent!;
+    assert.equal(intent.status, 'QUOTED');
+    assert.equal(intent.nextTool, 'prepare_trade');
+    assert.deepEqual(intent.arguments, args);
+    const prepared = (await first.callTool({ name: 'prepare_trade', arguments: intent.arguments as typeof args }, CallToolResultSchema)).structuredContent!;
     assert.equal(prepared.status, 'PREPARED');
     assert.equal(prepared.liveExecution, false);
     assert.equal(typeof prepared.tradeId, 'string');

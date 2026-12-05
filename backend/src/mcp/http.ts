@@ -117,7 +117,7 @@ export function createMcpHandler(config: ReturnType<typeof mcpConfig>, read?: Pa
       if (!message || res.destroyed) return;
       // Each POST has a fresh SDK server. There are no user sessions or resumable streams.
       const server = new McpServer({ name: 'tradenyang', version: '1.0.0' }, {
-        instructions: 'Use the available tools to analyze HashKey Chain data and explain its provenance. Ask the user any returned clarification questions. A prepared trade is an expiring draft associated with the authenticated wallet. Wallet signatures and live execution are unavailable.'
+        instructions: '사용자의 거래 요청은 analyze_trade_intent로 일회성 교환과 금고 운용 전략을 구분하고, 빠진 조건을 물어보세요. prepare_trade는 인증 지갑의 만료되는 초안을 만듭니다. 금고의 현재 자격은 get_agent_vault_status, 실제 판단 사유는 get_agent_decision으로 확인하세요. 과거 리플레이와 실시간 기록을 구분하고 출처와 블록 또는 관측 시각을 알려주세요. MCP로 자금을 이동하거나 Gongjeong 에이전트의 자동 실행을 켤 수 없습니다.'
       });
       const tradeContext = principal.scope === 'wallet' ? { owner: principal.owner, store } : undefined;
       registerTools(server, read, principal.scope !== 'public', tradeContext);

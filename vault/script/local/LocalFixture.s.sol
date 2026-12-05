@@ -25,6 +25,10 @@ contract LocalFixture is Script, StdCheats {
             "node_modules/@uniswap/swap-router-contracts/artifacts/contracts/SwapRouter02.sol/SwapRouter02.json",
             abi.encode(address(0), factory, npm, address(wrapped))
         );
+        address quoter = deployCode(
+            "node_modules/@uniswap/v3-periphery/artifacts/contracts/lens/QuoterV2.sol/QuoterV2.json",
+            abi.encode(factory, address(wrapped))
+        );
         // The asset must sort below the base token, as WHSK does below USDT on mainnet. Contract
         // addresses follow from the deployer's nonce, so pick the deployment order up front.
         uint64 nonce = vm.getNonce(me);
@@ -55,6 +59,8 @@ contract LocalFixture is Script, StdCheats {
         vm.stopBroadcast();
 
         console2.log("POOL", pool);
+        console2.log("FACTORY", factory);
+        console2.log("QUOTER", quoter);
         console2.log("ROUTER", router);
         console2.log("NPM", npm);
         console2.log("ASSET", address(asset));

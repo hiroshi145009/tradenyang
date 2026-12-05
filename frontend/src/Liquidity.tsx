@@ -64,9 +64,10 @@ export function Snapshot({ pool, depth, distribution }: Analysis) {
         <p className="hint">{quote.symbol}/{base.symbol} · 가격 구간별 활성 유동성</p>
         {distribution.error ? <p role="status">확인 불가 · {reasonText(distribution.error)}</p> : firstBand && lastBand ? <>
           <div className="hist">{distribution.bands.map(band => {
-            const label = fmt(band.from) + ' – ' + fmt(band.to) + ' · L ' + band.liquidity;
+            const current = pool.tick >= band.tick && pool.tick < band.tick + pool.spacing;
+            const label = fmt(band.from) + ' – ' + fmt(band.to) + ' · L ' + band.liquidity + (current ? ' · 현재 구간' : '');
             return <div key={band.tick} tabIndex={0} role="img" aria-label={label}
-              className={pool.tick >= band.tick && pool.tick < band.tick + pool.spacing ? 'current' : ''}
+              className={current ? 'current' : ''}
               style={{ height: (Number(band.liquidity) / maxLiquidity * 100) + '%' }}>
               <span aria-hidden="true">{label}</span>
             </div>;

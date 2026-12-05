@@ -7,6 +7,7 @@ import { MarketInputError } from './pool-analysis.js';
 const client = createPublicClient({
   transport: http(cfg.chain.rpcUrl, { timeout: 8000, retryCount: 0, batch: { batchSize: 4, wait: 10 } })
 });
+type MarketClient = typeof client;
 function check(ok: boolean) {
   if (!ok) throw Error('On-chain validation failed');
 }
@@ -36,6 +37,15 @@ function cleanLabel(value: string, max: number) {
 }
 async function readMarketSnapshot(address: Address = cfg.pool, pinned?: MarketBlock) {
   const block = pinned ?? await pinMarketBlock();
+  return readVerifiedPoolSnapshot(address, block, cfg, client);
+}
+export interface PoolDeployment {
+  chain: { id: number; tokens: Record<string, Address> }; factory: Address; router: Address; quoter: Address; pool: Address;
+  base: { address: Address; feed?: Address; heartbeat?: number }; quote: { address: Address; feed?: Address; heartbeat?: number };
+  fee: number; sizes: readonly number[]; radius: number; source?: string;
+}
+// Deployment and client are trusted application dependencies. Public routes only select the HashKey deployment above.
+export async function readVerifiedPoolSnapshot(address: Address, block: MarketBlock, cfg: PoolDeployment, client: MarketClient) {
   const { chainId } = block;
   check(chainId === cfg.chain.id);
   const poolAddress = getAddress(address);
@@ -85,7 +95,7 @@ async function readMarketSnapshot(address: Address = cfg.pool, pinned?: MarketBl
   }
   async function oracle(address: Address) {
     const side = [cfg.base, cfg.quote].find(t => isAddressEqual(t.address, address));
-    if (!side) return { available: false, feed: null, updated: undefined, reason: 'No trusted USD feed for this token' } as const;
+    if (!side?.feed || !side.heartbeat) return { available: false, feed: null, updated: undefined, reason: 'No trusted USD feed for this token' } as const;
     if (blockFreshness(blockTime).staleBlock)
       return { available: false, feed: side.feed, updated: undefined, reason: 'RPC block is outside the freshness window' } as const;
     const params = { ...context, address: side.feed };
@@ -110,7 +120,7 @@ async function readMarketSnapshot(address: Address = cfg.pool, pinned?: MarketBl
   const priceFromSqrt = (value: bigint) => normalized((Number(value) / 2 ** 96) ** 2);
   const normalizedSpot = sqrt > 0n ? priceFromSqrt(sqrt) : 0;
   const spot = Number.isFinite(normalizedSpot) && normalizedSpot > 0 ? normalizedSpot : null;
-  const meta = { source: 'HSKSwap · HashKey Mainnet', chainId, block: String(blockNumber), blockHash: block.hash,
+  const meta = { source: cfg.source ?? 'HSKSwap · HashKey Mainnet', chainId, block: String(blockNumber), blockHash: block.hash,
     blockTime, queriedAt: new Date().toISOString(), poolAddress };
   const pool = { ...meta, base, quote, token0, token1, spot, initialized: sqrt > 0n, active: String(active), fee, tick, spacing,
     feeds: [baseUsd, quoteUsd].map(({feed, available, updated, ...rest}, i) => ({feed, tokenAddress: i === 0 ? base.address : quote.address, available, updated,
@@ -161,7 +171,7 @@ async function readMarketSnapshot(address: Address = cfg.pool, pinned?: MarketBl
   }
   // Reject number-pinned reads if this height was reorganized during collection.
   async function assertCanonical() {
-    await assertMarketBlock(block);
+    check((await client.getBlock({ blockNumber })).hash === block.hash);
   }
   await assertCanonical();
   async function sections() {

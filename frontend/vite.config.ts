@@ -1,4 +1,5 @@
 import { defineConfig, loadEnv } from 'vite';
+import { analysisConfig } from '../backend/src/blockchain/hskSwap';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '..', ['PORT', 'VITE_MCP_PUBLIC_URL']);
@@ -19,7 +20,9 @@ export default defineConfig(({ mode }) => {
   return {
     define: {
       __LOCAL_MCP_URL__: JSON.stringify(new URL('/mcp', api).href),
-      __PUBLIC_MCP_URL__: JSON.stringify(endpoint)
+      __PUBLIC_MCP_URL__: JSON.stringify(endpoint),
+      __VAULT_MARKET__: JSON.stringify({ chainId: analysisConfig.chain.id, poolAddress: analysisConfig.pool,
+        feeTier: analysisConfig.fee, WHSK: analysisConfig.base.address, USDT: analysisConfig.quote.address })
     },
     server: { proxy: { '/api': api.origin } }
   };

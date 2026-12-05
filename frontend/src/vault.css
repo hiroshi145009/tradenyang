@@ -1,0 +1,28 @@
+.capabilities > article { min-width: 0; }
+.vault-monitor, .vault-replay { margin-block: 1.2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.vault-row, .vault-actions, .replay-series { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.vault-row { justify-content: space-between; }
+.vault-monitor > h3 { margin-top: 1.4rem; }
+.vault-monitor ul { padding-left: 1.2rem; font-size: .9rem; }
+.vault-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 155px),1fr)); gap: .9rem 1rem; margin-block: 1rem; }
+.vault-stats dt, .vault-detail, .replay-series { color: var(--muted); font-size: .85rem; }
+.vault-stats dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: var(--ink); }
+.vault-detail { overflow-wrap: anywhere; }
+.vault-replay svg { display: block; width: 100%; margin-block: .8rem .25rem; }
+.vault-replay svg text { fill: var(--muted); font: 12px var(--mono); }
+.replay-series i { width: 15px; display: inline-block; margin-right: .4rem; border-top-width: 2px; vertical-align: middle; }
+.vault-range { display: block; margin-top: .8rem; font-size: .9rem; }
+.vault-range input { display: block; width: 100%; accent-color: var(--ink); margin: .45rem 0 0; }
+.vault-actions { margin-block: .6rem; }
+.vault-actions button, .vault-row button, .vault-preflight button { border: 1px solid var(--line); background: var(--surface); border-radius: 5px; padding: .35rem .7rem; color: var(--ink); }
+.vault-preflight { grid-column: 1/-1; padding: 1.15rem; border: 1px solid var(--line); border-radius: 8px; }
+.vault-preflight form { display: flex; gap: .7rem; align-items: flex-end; flex-wrap: wrap; margin-top: .9rem; }
+.vault-preflight label { display: grid; gap: .2rem; color: var(--muted); font-size: .88rem; }
+.vault-preflight input, .vault-preflight select { min-width: 0; width: 100%; padding: .45rem .6rem; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; }
+.vault-preflight button { padding: .47rem 1rem; background: var(--ink); color: var(--paper); font-weight: 600; }
+.vault-preflight button:disabled { opacity: .65; }
+.vault-preview-result { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .8rem; }
+@media (max-width: 640px) {
+  .vault-preflight label { flex: 1 1 min(100%, 9rem); }
+  .vault-preflight button { flex: 1 1 100%; }
+}

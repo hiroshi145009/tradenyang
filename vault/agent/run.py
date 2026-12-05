@@ -11,13 +11,16 @@ from the AGENT_KEY environment variable. The agent key can forecast and trade wi
 limits; it can never withdraw.
 """
 import bisect
+from contextlib import contextmanager
 import json
 import math
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
+from preflight import HASH, Refusal, checked_quote, loopback, request_quote, twap_floor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -36,7 +39,7 @@ SEL = {
     "cusumRef": "0xdb72e820", "cusumLimit": "0x69df811e", "currentBaseline": "0xa57ca6b6", "outcomeCounts": "0x01baeaea",
     "nav": "0xc1590cd7", "paused": "0x5c975abb", "agent": "0xf5ff5c76", "owner": "0x8da5cb5b", "limits": "0x860aefcf",
     "lastTradeTime": "0xd5eee8b6", "assetIsToken0": "0x59a1a53b", "base": "0x5001f3b5", "asset": "0x38d52e0f",
-    "pool": "0x16f0115b", "balanceOf": "0x70a08231", "slot0": "0x3850c7bd",
+    "pool": "0x16f0115b", "poolFee": "0x089fe6aa", "router": "0xf887ea40", "balanceOf": "0x70a08231", "slot0": "0x3850c7bd",
 }
 
 
@@ -44,7 +47,6 @@ SEL = {
 
 def rpc(method, params, tries=4):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-    last = None
     for attempt in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(RPC, data=body, headers=UA), timeout=45) as r:
@@ -52,10 +54,9 @@ def rpc(method, params, tries=4):
             if "error" in out:
                 raise RuntimeError(str(out["error"]))
             return out["result"]
-        except Exception as ex:  # noqa: BLE001
-            last = ex
+        except Exception:  # noqa: BLE001
             time.sleep(1 + attempt)
-    raise last
+    raise RuntimeError("RPC read unavailable") from None
 
 
 def call(to, data):
@@ -146,15 +147,17 @@ def mean_tick_from_history(hist, t_end, window, fallback_tick):
 
 def price_to_tick(price):
     """Pool tick equivalent of a USDT-per-HSK price (token0 has 18 decimals, token1 has 6)."""
+    if not math.isfinite(price) or price <= 0:
+        raise ValueError("invalid reference price")
     return math.log(price * 1e-12) / LOG_1P0001
 
 
-def reference_ticks(now_ts, horizon):
+def reference_ticks(now_ts, horizon, allow_override=False):
     """Reference-venue tick now and one horizon ago, from the last fully closed 5-minute candles."""
-    if os.environ.get("CEX_PRICE_NOW"):
+    if allow_override and os.environ.get("CEX_PRICE_NOW"):
         now_p = float(os.environ["CEX_PRICE_NOW"])
         prev_p = float(os.environ.get("CEX_PRICE_PREV", now_p))
-        return price_to_tick(now_p), price_to_tick(prev_p), "override"
+        return price_to_tick(now_p), price_to_tick(prev_p), "override", None
     url = ("https://api.kucoin.com/api/v1/market/candles?type=5min&symbol=HSK-USDT&startAt=%d&endAt=%d"
            % (now_ts - horizon - 3600, now_ts))
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
@@ -166,9 +169,14 @@ def reference_ticks(now_ts, horizon):
         i = bisect.bisect_right(opens, t - 300) - 1
         if i < 0:
             raise RuntimeError("no closed reference candle before %d" % t)
-        return candles[i][1]
+        opened, price = candles[i]
+        if t - (opened + 300) > 600:
+            raise RuntimeError("stale reference candle")
+        return price, opened + 300
 
-    return price_to_tick(close_before(now_ts)), price_to_tick(close_before(now_ts - horizon)), "kucoin"
+    current, closed = close_before(now_ts)
+    previous, _ = close_before(now_ts - horizon)
+    return price_to_tick(current), price_to_tick(previous), "kucoin", closed
 
 
 # ----------------------------------------------------------------------------- model
@@ -236,7 +244,9 @@ def read_state(vault):
         baseline=[uint(w) for w in view(vault, "currentBaseline")], outcomeCounts=[uint(w) for w in view(vault, "outcomeCounts")],
         tradeCapBase=uint(view(vault, "tradeCapBase")[0]), nav=uint(view(vault, "nav")[0]),
         agent=addr(view(vault, "agent")[0]), owner=addr(view(vault, "owner")[0]), pool=addr(view(vault, "pool")[0]),
-        base=addr(view(vault, "base")[0]), asset=addr(view(vault, "asset")[0]),
+        base=addr(view(vault, "base")[0]), asset=addr(view(vault, "asset")[0]), poolFee=uint(view(vault, "poolFee")[0]),
+        router=addr(view(vault, "router")[0]),
+        chainId=int(rpc("eth_chainId", []), 16),
         assetIsToken0=bool(uint(view(vault, "assetIsToken0")[0])),
     )
 
@@ -254,22 +264,46 @@ def balance(token, holder):
 
 # ----------------------------------------------------------------------------- transactions
 
-def send(vault, signature, *args):
+class SubmissionError(Exception):
+    def __init__(self, code, sent=None, tx=None):
+        super().__init__(code)
+        self.code, self.sent, self.tx = code, sent, tx
+
+
+def send(vault, signature, *args, deadline=None, expiry_code="QUOTE_EXPIRED"):
     key = (os.environ.get("AGENT_KEY") or "").strip()
     if not key:
-        raise RuntimeError("AGENT_KEY is not set")
+        raise SubmissionError("SIGNER_UNAVAILABLE", False)
     if not key.startswith("0x"):
         key = "0x" + key  # wallets often export keys without the prefix
-    gas_price = int(int(rpc("eth_gasPrice", []), 16) * 1.25)
+    try:
+        gas_price = int(rpc("eth_gasPrice", []), 16) * 125 // 100
+    except Exception:
+        raise SubmissionError("GAS_UNAVAILABLE", False) from None
     cmd = ["cast", "send", vault, signature, *[str(a) for a in args], "--rpc-url", RPC, "--private-key", key,
            "--legacy", "--gas-price", str(gas_price), "--json"]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-    if res.returncode != 0:
-        raise RuntimeError("transaction failed: %s" % res.stderr.strip()[-400:].replace(key, "<key>"))
-    receipt = json.loads(res.stdout)
-    if int(receipt.get("status", "0x0"), 16) != 1:
-        raise RuntimeError("transaction reverted: %s" % receipt.get("transactionHash"))
-    return receipt["transactionHash"]
+    if deadline is not None and time.monotonic() >= deadline:
+        raise Refusal(expiry_code)
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    except FileNotFoundError:
+        raise SubmissionError("SIGNER_UNAVAILABLE", False) from None
+    except (OSError, subprocess.SubprocessError):
+        # TimeoutExpired embeds argv (including the signer credential). Never log it.
+        raise SubmissionError("SUBMISSION_UNKNOWN") from None
+    try:
+        receipt = json.loads(res.stdout)
+        tx = receipt["transactionHash"]
+        if not isinstance(tx, str) or not HASH.fullmatch(tx):
+            raise ValueError("Invalid receipt")
+        status = int(str(receipt["status"]), 0)
+    except (ValueError, KeyError, TypeError):
+        raise SubmissionError("SUBMISSION_UNKNOWN") from None
+    if status == 0:
+        raise SubmissionError("VAULT_REVERTED", True, tx)
+    if res.returncode or status != 1:
+        raise SubmissionError("SUBMISSION_UNKNOWN", True, tx)
+    return tx
 
 
 def keccak_text(text):
@@ -289,42 +323,248 @@ def build_forecast(state, model, head, now_ts):
     features = dict(twapTick=twap_now, spotMinusTwap=spot - twap_now, momentum=twap_now - twap_prev, swaps=len(recent),
                     netBaseFlow=sum(h[2] for h in recent) / 1e6)
     try:
-        ref_now, ref_prev, source = reference_ticks(now_ts, horizon)
-        features.update(gap=ref_now - twap_now, cexReturn=ref_now - ref_prev, referenceSource=source)
+        ref_now, ref_prev, source, closed = reference_ticks(now_ts, horizon, state["chainId"] == 31337 and loopback(RPC))
+        features.update(gap=ref_now - twap_now, cexReturn=ref_now - ref_prev, referenceSource=source, referenceTimestamp=closed)
         probs = predict(model, features)
         method = model["version"]
-    except Exception as ex:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
         # Without a reference price the model has nothing to say: recite the baseline (score difference zero).
-        features.update(gap=None, cexReturn=None, referenceSource="unavailable: %s" % ex)
+        features.update(gap=None, cexReturn=None, referenceSource="unavailable", referenceTimestamp=None)
         probs = [b / 10000 for b in state["baseline"]]
         method = "baseline-fallback"
     return to_basis_points(probs), dict(method=method, features=features, probabilities=probs, block=head, timestamp=now_ts)
 
 
-def maybe_trade(state, forecast_bp, rationale, rationale_hash):
-    """Small one-directional position, only when the forecast and the reference gap agree."""
-    if os.environ.get("TRADING_ENABLED", "").lower() != "true" or state["paused"] or not state["assetIsToken0"]:
+def decision_path():
+    return os.environ.get("VAULT_DECISION_FILE") or os.path.join(DATA, "decision.json")
+
+
+@contextmanager
+def decision_lock():
+    path = os.path.abspath(decision_path()) + ".lock"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+            if not f.tell():
+                f.write(b"0")
+                f.flush()
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Closing the descriptor releases the OS lock, including on process failure.
+        yield
+
+
+def previous_decision(state, round_id):
+    try:
+        with open(decision_path(), encoding="utf-8") as f:
+            prev = json.load(f)
+    except FileNotFoundError:
         return None
-    vault, f = state["vault"], rationale["features"]
-    twap = f["twapTick"]
-    price_raw = 1.0001 ** twap  # base units per asset unit
-    asset_bal, base_bal = balance(state["asset"], vault), balance(state["base"], vault)
-    edge = (forecast_bp[2] - forecast_bp[0]) / 10000
-    haircut = 0.997 * 0.995  # pool fee, then half of the vault's 1% slippage allowance
-    holding = asset_bal * price_raw > 100_000  # more than 0.10 USDT of the asset
-    no_reference = f.get("gap") is None
-    # A halted agent only unwinds. Otherwise leave when the forecast or the reference gap turns.
-    if holding and (state["stage"] == "Halted" or (not no_reference and (edge <= 0 or f["gap"] <= 0))):
-        amount = min(asset_bal, int(state["limits"]["maxTradeBase"] * 0.98 / price_raw))
-        min_out = int(amount * price_raw * haircut)
-        return ("de-risk", send(vault, "swap(bool,uint256,uint256,bytes32)", "false", amount, min_out, rationale_hash))
-    if no_reference or holding:
-        return None
-    cap = min(state["tradeCapBase"], base_bal)
-    if cap > 0 and edge >= 0.10 and f["gap"] >= 40:
-        min_out = int(cap / price_raw * haircut)
-        return ("risk-on", send(vault, "swap(bool,uint256,uint256,bytes32)", "true", cap, min_out, rationale_hash))
+    if not isinstance(prev, dict):
+        raise RuntimeError("Invalid decision journal")
+    if (prev.get("chainId"), str(prev.get("vaultAddress")).lower()) == (state["chainId"], state["vault"].lower()):
+        saved_round = prev.get("roundId")
+        if type(saved_round) is int and saved_round > round_id:
+            raise RuntimeError("A newer vault round already has a decision")
+        if saved_round == round_id:
+            return prev
     return None
+
+
+def write_text_atomic(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def record(decision, status, reason, sent=False, tx=None):
+    updated = dict(decision, recordedAt=int(time.time()), status=status, reasonCode=reason, sent=sent, transactionHash=tx)
+    write_text_atomic(os.path.abspath(decision_path()), json.dumps(updated, allow_nan=False))
+    decision.update(updated)
+    return decision
+
+
+def decision_base(state, forecast=None, rationale=None):
+    rationale = rationale or {}
+    f = rationale.get("features", {})
+    ref = f.get("referenceSource")
+    return dict(schemaVersion=1, chainId=state["chainId"], vaultAddress=state["vault"], roundId=state.get("roundCount"),
+                marketBlock=str(rationale["block"]) if "block" in rationale else None, marketTimestamp=rationale.get("timestamp"),
+                forecastBps=dict(zip(("down", "flat", "up"), forecast)) if forecast else None,
+                referenceSource=ref if ref in ("kucoin", "override") else "unavailable",
+                referenceTimestamp=f.get("referenceTimestamp"), gapTicks=f.get("gap"), stage=state.get("stage"), paused=state.get("paused"),
+                tradeCapBaseRaw=str(state["tradeCapBase"]) if "tradeCapBase" in state else None,
+                tradingEnabled=os.environ.get("TRADING_ENABLED", "").lower() == "true", signal=None, amountInRaw=None, preflight=None)
+
+
+def simulate_swap(state, buy, amount, minimum, rationale_hash):
+    # eth_call executes all existing QCVault guards at the latest state without a signature.
+    data = "0x352ff9fd" + "%064x%064x%064x" % (int(buy), amount, minimum) + rationale_hash[2:]
+    try:
+        result = rpc("eth_call", [{"from": state["agent"], "to": state["vault"], "data": data}, "latest"], tries=1)
+        if len(result) != 66 or int(result, 16) < minimum:
+            raise ValueError("unconfirmed output")
+    except Exception:
+        raise Refusal("VAULT_SIMULATION_FAILED") from None
+
+
+def trade_decision(state, forecast, rationale, rationale_hash, decision):
+    f = rationale["features"]
+    if state["hasOpenRound"] or state["paused"] or not state["assetIsToken0"]:
+        reason = "ROUND_OPEN" if state["hasOpenRound"] else "VAULT_PAUSED" if state["paused"] else "UNSUPPORTED_ORIENTATION"
+        return record(decision, "BLOCKED", reason)
+    vault, tick = state["vault"], f["twapTick"]
+    asset_bal = balance(state["asset"], vault)
+    price_raw = 1.0001 ** tick
+    holding = asset_bal * price_raw > 100_000
+    edge_bps, gap = forecast[2] - forecast[0], f.get("gap")
+    if holding and (state["stage"] == "Halted" or gap is not None and (edge_bps <= 0 or gap <= 0)):
+        buy = False
+        amount = min(asset_bal, int(state["limits"]["maxTradeBase"] * 0.98 / price_raw))
+    elif not holding and gap is not None and edge_bps >= 1000 and gap >= 40:
+        buy = True
+        amount = min(state["tradeCapBase"], balance(state["base"], vault))
+    else:
+        decision["signal"] = "hold"
+        reason = "REFERENCE_UNAVAILABLE" if gap is None else "HOLD_POSITION" if holding else "NO_SIGNAL"
+        return record(decision, "HELD", reason)
+    decision.update(signal="buy" if buy else "sell", amountInRaw=str(amount))
+    if not decision["tradingEnabled"]:
+        return record(decision, "HELD", "TRADING_DISABLED")
+    if buy and state["chainId"] == 177:
+        closed = f.get("referenceTimestamp")
+        if (f.get("referenceSource") != "kucoin" or type(closed) is not int or
+                not 0 <= time.time() - closed <= 600 or not 0 <= time.time() - rationale["timestamp"] <= 120):
+            return record(decision, "BLOCKED", "REFERENCE_UNAVAILABLE")
+    if amount <= 0:
+        reason = "ZERO_CAP" if buy and not state["tradeCapBase"] else "NO_BALANCE" if buy else "ZERO_AMOUNT"
+        return record(decision, "BLOCKED", reason)
+    # Keep the agent's historical 50-bps tolerance, tightened by any stricter owner limit.
+    slip = min(50, state["limits"]["maxSlippageBps"])
+    for attempt in range(2):
+        try:
+            # Re-read the TWAP for the order independently of the forecast's market timestamp.
+            minimum = twap_floor(twap_tick(state["pool"], state["policy"]["twapWindow"]), amount, not buy, state["poolFee"], slip)
+            if minimum <= 0:
+                raise Refusal("INVALID_MINIMUM")
+            req = dict(chainId=state["chainId"], poolAddress=state["pool"], feeTier=state["poolFee"],
+                       direction=decision["signal"], tokenIn=state["base"] if buy else state["asset"],
+                       tokenOut=state["asset"] if buy else state["base"], amountInRaw=str(amount),
+                       slippageToleranceBps=slip, twapMinimumOutRaw=str(minimum))
+            reply = request_quote(req, RPC)
+            evidence, deadline = checked_quote(req, reply, rpc, state["router"])
+            decision["preflight"] = evidence
+            minimum = int(evidence["minimumOutRaw"])
+            simulate_swap(state, buy, amount, minimum, rationale_hash)
+            if buy and state["chainId"] == 177:
+                remaining = min(rationale["timestamp"] + 120, f["referenceTimestamp"] + 600) - time.time()
+                if remaining <= 0:
+                    return record(decision, "BLOCKED", "REFERENCE_UNAVAILABLE")
+                deadline = min(deadline, time.monotonic() + remaining)
+            if time.monotonic() >= deadline:
+                raise Refusal("QUOTE_EXPIRED")
+            # Persist the uncertain state before entering the external signer. Never replay an ambiguous submission.
+            record(decision, "SUBMISSION_UNKNOWN", "SUBMISSION_IN_PROGRESS", sent=None)
+            tx = send(vault, "swap(bool,uint256,uint256,bytes32)", "true" if buy else "false",
+                      amount, minimum, rationale_hash, deadline=deadline)
+            return record(decision, "CONFIRMED", "TRADE_CONFIRMED", sent=True, tx=tx)
+        except Refusal as ex:
+            if ex.code == "QUOTE_EXPIRED" and attempt == 0:
+                continue
+            if ex.code != "VAULT_SIMULATION_FAILED":
+                decision["preflight"] = ex.evidence or dict(status="REJECTED", code=ex.code, slippageToleranceBps=slip)
+            return record(decision, "BLOCKED", ex.code)
+
+
+def maybe_trade(state, forecast_bp, rationale, rationale_hash):
+    # The cycle lock covers the rationale, journal, swap and forecast as one writer.
+    previous = previous_decision(state, state["roundCount"])
+    if previous and previous.get("status") in ("CONFIRMED", "SUBMISSION_UNKNOWN"):
+        return previous
+    decision = decision_base(state, forecast_bp, rationale)
+    decision["rationaleHash"] = rationale_hash
+    try:
+        return trade_decision(state, forecast_bp, rationale, rationale_hash, decision)
+    except SubmissionError as ex:
+        return record(decision, "SUBMISSION_UNKNOWN" if ex.sent is None or ex.code == "SUBMISSION_UNKNOWN" else "FAILED",
+                      ex.code, sent=ex.sent, tx=ex.tx)
+    except Exception:
+        if decision.get("status") == "SUBMISSION_UNKNOWN":
+            return record(decision, "SUBMISSION_UNKNOWN", "SUBMISSION_UNKNOWN", sent=None)
+        return record(decision, "BLOCKED", "DATA_UNAVAILABLE")
+
+
+def record_without_trade(state, round_id, status, reason, forecast=None):
+    if previous_decision(state, round_id):
+        return
+    d = decision_base(state, forecast)
+    d["roundId"] = round_id
+    record(d, status, reason)
+
+
+def forecast_lifetime(state, timestamp, tip_timestamp):
+    now = max(time.time(), tip_timestamp) if state["chainId"] == 177 else tip_timestamp
+    return timestamp + 120 - now if timestamp <= now + 5 else 0
+
+
+def prepare_forecast(state, model, head, now_ts):
+    round_id = state["roundCount"]
+    folder = os.path.join(DATA, "rationales")
+    previous = previous_decision(state, round_id)
+    prior_hash = None
+    if previous and previous.get("status") in ("CONFIRMED", "SUBMISSION_UNKNOWN"):
+        prior_hash = previous.get("rationaleHash")
+        if not isinstance(prior_hash, str) or not HASH.fullmatch(prior_hash):
+            raise RuntimeError("Cannot verify the original trade rationale hash")
+        with open(os.path.join(folder, "by-hash", prior_hash + ".json"), encoding="utf-8") as f:
+            text = f.read()
+        if keccak_text(text) != prior_hash:
+            raise RuntimeError("Archived trade rationale does not match its hash")
+        rationale = json.loads(text)
+        forecast = rationale["forecastBasisPoints"]
+        if (rationale["round"] != round_id or
+                rationale["chainId"] != state["chainId"] or rationale["vaultAddress"] != state["vault"].lower() or
+                rationale["timestamp"] != previous.get("marketTimestamp") or
+                str(rationale["block"]) != previous.get("marketBlock") or
+                len(forecast) != 3 or dict(zip(("down", "flat", "up"), forecast)) != previous.get("forecastBps")):
+            raise RuntimeError("Original trade rationale does not match the decision journal")
+        if forecast_lifetime(state, rationale["timestamp"], now_ts) > 0:
+            write_text_atomic(os.path.join(folder, "%05d.json" % round_id), text)
+            return forecast, rationale, prior_hash
+    try:
+        forecast, rationale = build_forecast(state, model, head, now_ts)
+    except Exception:
+        record_without_trade(state, round_id, "BLOCKED", "DATA_UNAVAILABLE")
+        raise RuntimeError("Forecast inputs unavailable") from None
+    rationale.update(round=round_id, forecastBasisPoints=forecast, chainId=state["chainId"], vaultAddress=state["vault"].lower())
+    if prior_hash:
+        # The new forecast starts at a new market observation. Keep the swap's evidence addressable.
+        rationale["priorTradeRationaleHash"] = prior_hash
+    text = json.dumps(rationale, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    rationale_hash = keccak_text(text)
+    if not HASH.fullmatch(rationale_hash):
+        raise RuntimeError("Invalid rationale hash")
+    archive = os.path.join(folder, "by-hash", rationale_hash + ".json")
+    if os.path.exists(archive):
+        with open(archive, encoding="utf-8") as f:
+            if f.read() != text:
+                raise RuntimeError("Archived rationale does not match its hash")
+    else:
+        write_text_atomic(archive, text)
+    write_text_atomic(os.path.join(folder, "%05d.json" % round_id), text)
+    return forecast, rationale, rationale_hash
 
 
 def write_ledger(vault, state, actions):
@@ -332,7 +572,7 @@ def write_ledger(vault, state, actions):
     first = max(0, state["roundCount"] - 200)
     rounds = [read_round(vault, i) for i in range(first, state["roundCount"])]
     with open(os.path.join(DATA, "ledger.json"), "w") as f:
-        json.dump(dict(updatedAt=int(time.time()), rpc=RPC, state=state, rounds=rounds, lastActions=actions), f, indent=1)
+        json.dump(dict(updatedAt=int(time.time()), chainId=state["chainId"], state=state, rounds=rounds, lastActions=actions), f, indent=1)
 
 
 def main():
@@ -343,7 +583,13 @@ def main():
             print("no deployment yet: nothing to do")
             return
         vault = json.load(open(path))["vault"]
-    model = json.load(open(os.path.join(HERE, "model.json")))
+    with decision_lock():
+        run_cycle(vault)
+
+
+def run_cycle(vault):
+    with open(os.path.join(HERE, "model.json"), encoding="utf-8") as f:
+        model = json.load(f)
     actions = []
     state = read_state(vault)
     head, now_ts = latest_block()
@@ -361,6 +607,8 @@ def main():
             head, now_ts = latest_block()
         if now_ts < due:
             print("round %d resolves in %d s" % (cur["id"], due - now_ts))
+            # Preserve the original trade decision for this same forecast on repeated polls.
+            record_without_trade(state, cur["id"], "HELD", "ROUND_OPEN", cur["forecast"])
         else:
             tx = send(vault, "resolve()")
             actions.append(dict(action="resolve", round=cur["id"], tx=tx))
@@ -370,22 +618,20 @@ def main():
     if not state["hasOpenRound"]:
         if model["horizonSeconds"] != pol["horizon"] or model["deadbandTicks"] != pol["deadbandTicks"]:
             sys.exit("model was trained for a different horizon or deadband than the vault's policy")
-        forecast_bp, rationale = build_forecast(state, model, head, now_ts)
-        rationale["round"] = state["roundCount"]
-        rationale["forecastBasisPoints"] = forecast_bp
-        text = json.dumps(rationale, sort_keys=True, separators=(",", ":"))
-        rationale_hash = keccak_text(text)
-        os.makedirs(os.path.join(DATA, "rationales"), exist_ok=True)
-        with open(os.path.join(DATA, "rationales", "%05d.json" % state["roundCount"]), "w") as f:
-            f.write(text)
-        try:
-            traded = maybe_trade(state, forecast_bp, rationale, rationale_hash)
-            if traded:
-                actions.append(dict(action=traded[0], tx=traded[1]))
-        except Exception as ex:  # noqa: BLE001
-            # A refused trade (cooldown, price guard, cap) must not stop the forecast from going out.
-            actions.append(dict(action="trade-skipped", reason=str(ex)[-200:]))
-        tx = send(vault, "submitForecast(uint16[3],bytes32)", "[%d,%d,%d]" % tuple(forecast_bp), rationale_hash)
+        forecast_bp, rationale, rationale_hash = prepare_forecast(state, model, head, now_ts)
+        decision = maybe_trade(state, forecast_bp, rationale, rationale_hash)
+        if decision["status"] == "CONFIRMED":
+            actions.append(dict(action="risk-on" if decision["signal"] == "buy" else "de-risk", tx=decision["transactionHash"]))
+        elif decision["status"] == "SUBMISSION_UNKNOWN":
+            actions.append(dict(action="trade-submission-unknown", reason=decision["reasonCode"], tx=decision["transactionHash"]))
+        else:
+            actions.append(dict(action="trade-skipped", reason=decision["reasonCode"]))
+        _, tip_timestamp = latest_block()
+        remaining = forecast_lifetime(state, rationale["timestamp"], tip_timestamp)
+        if remaining <= 0:
+            raise Refusal("STALE_FORECAST")
+        tx = send(vault, "submitForecast(uint16[3],bytes32)", "[%d,%d,%d]" % tuple(forecast_bp), rationale_hash,
+                  deadline=time.monotonic() + remaining, expiry_code="STALE_FORECAST")
         actions.append(dict(action="forecast", round=state["roundCount"], forecast=forecast_bp, method=rationale["method"], tx=tx))
         state = read_state(vault)
 

@@ -6,7 +6,7 @@
 
 TradeNyang is an AI trading agent for HSKSwap that has to **earn its permission to trade on-chain**, and loses it when its forecasts stop beating the baseline. Users talk to it in Korean or English through any MCP-capable AI client (Claude, Codex) or the Korean dashboard.
 
-- Korean overview of the whole project: [vault/docs/OVERVIEW.md](vault/docs/OVERVIEW.md)
+- [한국어 프로젝트 소개와 첫 견적 조회](docs/PROJECT_OVERVIEW.md) · [Gongjeong 금고 설명서](vault/docs/OVERVIEW.md)
 - Demo video: linked on the DoraHacks BUIDL page
 
 ## The idea
@@ -21,22 +21,22 @@ TradeNyang puts that question on-chain, using the two tools a factory uses on a 
  AI client (Claude, Codex) ──MCP──┐
  Korean dashboard ────────HTTP────┤
                                   ▼
-                    TradeNyang server (backend/)                 Agent (vault/agent/)
-                    pool search · quotes · liquidity             forecasts every 2 h,
-                    portfolio scenarios · trade drafts           trades inside its cap
-                    vault status · round history                         │
-                                  │ reads                                │ signs
-                                  ▼                                      ▼
-             HSK Chain mainnet: HSKSwap V3 pools, QuoterV2,   QCVault (vault/src/QCVault.sol)
-             SwapRouter02  ◀──────────────────────────────────  scores forecasts on the pool TWAP,
-                                                                t test gate, CUSUM monitor
+                 TradeNyang server (backend/)                         Gongjeong agent
+                 pool search, wallet quotes and drafts                KuCoin–HSKSwap signal
+                 Quoter and liquidity checks ◀── preflight request ─── planned swap amount
+                                            ── quote or rejection ──▶ verify quote and TWAP
+                 recent decision (MCP / UI) ◀── decision record ────── hold, reject or swap
+                              │ reads                                      │ simulates, then signs
+                              ▼                                            ▼
+                     HSKSwap V3 / QuoterV2                     QCVault (when deployed)
+                                                              tier cap, TWAP, cooldown
 ```
 
 | Part | Folder | What it does |
 | --- | --- | --- |
 | Conversational layer | `backend/`, `frontend/` | MCP server and Korean dashboard. Searches HSKSwap pools, compares quotes across fee tiers with the on-chain QuoterV2, analyses liquidity, builds portfolio scenarios and short-lived trade drafts, and reads the vault's status and round history. |
 | On-chain vault (Gongjeong, 공정) | `vault/` | `QCVault.sol` holds the funds and decides what the agent may do. The agent forecasts, the vault scores and qualifies it. |
-| Agent | `vault/agent/` | Every two hours: resolve the round that is due, commit the next forecast with a hash of its inputs, and trade only inside the cap the vault grants. |
+| Agent | `vault/agent/` | Between rounds, evaluate the KuCoin–HSKSwap signal, request a TradeNyang Quoter preflight, simulate the guarded Vault swap, and record the outcome. The Vault enforces its own limits on-chain. |
 
 ### The qualification gate
 
@@ -72,8 +72,10 @@ We collected 45 days of HSKSwap WHSK/USDT swaps and replayed the rules over them
 | --- | --- |
 | Vault unit tests on unmodified Uniswap V3 bytecode (`vault/`, `forge test`) | 54 passed |
 | Agent end to end on a local chain (`vault/script/local/e2e.sh`) | passed |
+| Python agent checks for risk rejection, receipts and retry behaviour | 13 passed |
 | Vault against the live HSKSwap pool, router and USDT on a mainnet fork (`vault-fork` workflow) | passed |
-| Backend tests including the vault tools (`npm test -w backend`) | 38 passed |
+| Backend tests including trade intents, vault tools and quote checks (`npm test -w backend`) | 45 passed |
+| Dashboard tests including the historical replay and risk preview (`npm test -w frontend`) | 14 passed |
 
 ## Status
 
@@ -154,6 +156,8 @@ claude mcp add --transport http tradenyang http://127.0.0.1:3001/mcp
 | `get_trade_status` | 같은 지갑 자격 증명으로 초안 ID를 조회해 `PREPARED` 또는 `EXPIRED` 확인. 다른 소유자와 기록이 없는 ID는 `NOT_FOUND` |
 | `get_agent_vault_status` | `vault/`의 금고를 읽어 에이전트의 자격 단계, 예측 성적(평균 점수 차와 t 통계량), 다음 심사 조건, 현재 거래 한도, 금고 가치, 지금 위험을 늘리는 거래를 할 수 없는 이유를 반환. 금고 주소는 `QC_VAULT_ADDRESS` 또는 `vaultAddress` 인자로 지정 |
 | `get_agent_vault_rounds` | 금고에 기록된 최근 라운드별 예측 확률, 기준선, 결과, 점수 차를 최신순으로 반환 |
+| `analyze_trade_intent` | AI가 자연어에서 추출한 조건을 검토해 일회성 견적, 지갑별 초안 준비, 금고 운용 조건 초안 또는 새 전략의 설계 질문을 반환 |
+| `get_agent_decision` | 설정된 금고의 최근 판단 기록에서 예측 확률, 시장 시각, 가격 괴리, 당시 한도, 거래 보류 사유와 전송 여부를 조회 |
 
 보수 시나리오는 USDT를 유지한다. 균형·성장 시나리오는 WHSK 예산 비중 30%·60%에서 시작해 위험 성향·기간·유동성 선호로 제한한다. 교환이 필요하면 직접 풀을 비교해 수수료 포함 가격 충격이 1%를 넘거나 입력 수량이 풀의 해당 토큰 잔액의 1%를 넘는 후보를 제외한다. 남은 후보 중 예상 수령량이 가장 큰 경로를 표시한다. 예산 배분은 시나리오이며 최대 손실을 보장하지 않는다.
 
@@ -162,6 +166,34 @@ claude mcp add --transport http tradenyang http://127.0.0.1:3001/mcp
 수량은 사람이 읽는 토큰 단위의 십진 문자열로 입력한다. 예를 들어 `"1000"`은 USDT 1,000개다. `50` bps는 0.5%이며 사용자 허용치다. 블록 시점의 가격 충격, 이후 체결에서 발생할 슬리피지, 가스 비용은 각각 다른 값이다. WHSK와 네이티브 HSK는 별도 자산이다. 미확인 APY·24시간 거래량·가스 차감 후 순수령량은 추정하지 않는다.
 
 ### 해커톤 데모
+
+**TradeNyang × Gongjeong**은 지갑 없이 시연할 수 있다. 저장소 루트에서 `npm.cmd ci`를 실행하고 두 PowerShell 창에서 각각 `npm.cmd run backend`와 `npm.cmd run frontend`를 실행한다. [로컬 대시보드](http://127.0.0.1:5173)에서 **공정 금고**를 열고 실시간 상태와 204라운드 과거 리플레이를 확인한다. 배포 주소가 없는 환경에서는 실시간 자격과 한도가 비어 있다.
+
+1. 같은 컴퓨터에서 `codex mcp add tradenyang --url http://127.0.0.1:3001/mcp`를 실행한다. 새 대화에서 “100 USDT로 WHSK를 사고 싶어”라고 물으면 `analyze_trade_intent`가 견적과 위험을 확인하고 허용 슬리피지를 묻는다. 지갑별 인증 연결에서 `prepare_trade`를 호출하면 잔액과 최신 견적을 다시 확인해 초안을 저장한다. 직접 주문에는 Vault 한도가 적용되지 않는다.
+2. “1,000 USDT로 KuCoin과 HSKSwap 가격 괴리 전략을 검토해 줘”라고 묻는다. 총 운용 예산과 1회 한도를 따로 지정한다. 기존 엔진은 WHSK/USDT의 2시간 방향 예측과 가격 괴리를 사용한다. 반등 분할매수 같은 새 전략에는 설계 질문을 돌려준다. 새 지표나 분할 규칙은 별도 구현과 검증이 필요하다.
+3. “최근 에이전트는 왜 매수하지 않았어?”라고 묻는다. `get_agent_decision`은 당시 기록을, `get_agent_vault_status`는 최신 블록의 금고 상태를 조회한다. 영수증을 확인하지 못하면 전송 결과를 미확인으로 표시한다. 방향 확률 예측 점수로 거래 수익성을 판단할 수는 없다.
+
+운영자는 판단 기록의 `rationaleHash`로 `vault/data/rationales/by-hash/`에서 거래 당시의 원본 예측을 찾을 수 있다. 스왑 후 예측 제출만 실패하면 에이전트는 같은 라운드의 스왑을 반복하지 않는다. 원래 예측이 만료되어 새로 관측한 경우에는 새 예측 파일의 `priorTradeRationaleHash`가 원래 기록을 가리킨다.
+
+**거래 전 검사.** Python 에이전트는 자체 매매 신호가 발생하면 금고 한도와 잔액으로 수량을 정하고 `POST /api/agent/preflight`에 토큰 최소 단위의 정확한 수량을 전달한다. 백엔드는 한 블록에서 HSKSwap Quoter의 수수료 포함 가격 충격(최대 1%), 입력 토큰 풀 잔액 대비 규모(최대 1%), 슬리피지(최대 100 bps), 견적 유효 시간을 확인한다. 에이전트는 응답의 체인·풀·토큰·수량·블록을 대조한 뒤 Quoter와 Vault TWAP 기준 중 더 높은 최소 수령량을 택한다. 만료된 견적은 다시 확인하고, 위험 검사나 Vault 모의 호출에 실패하면 스왑을 보류한다. 마지막으로 금고 컨트랙트가 단계별 한도, 중지·라운드·시간 조건과 TWAP 보호를 검사한다. 공개 API와 MCP는 에이전트를 기동하거나 주문을 전송하지 않는다.
+
+**설정과 기록.** 백엔드의 `QC_VAULT_ADDRESS`에는 확인된 배포 주소를 설정한다. 에이전트의 `TRADE_PREFLIGHT_URL` 기본값은 `http://127.0.0.1:3001/api/agent/preflight`다. 기본 판단 파일은 `vault/data/decision.json`이다. 프로세스가 다른 경로나 호스트에 있다면 공유 볼륨의 같은 파일을 `VAULT_DECISION_FILE`로 지정하고 백엔드에는 읽기 권한을 준다. 운용 예산을 말해도 예치나 소유자 정책 변경은 일어나지 않는다. `TRADING_ENABLED`는 스왑만 제어하며 기본값은 꺼짐이다. 배포 주소와 서명 자격이 있는 환경에서 `run.py`를 실행하면 예측 제출·라운드 확정이 별도로 일어날 수 있다. 아래 로컬 시연에는 메인넷 배포나 운영 키가 필요하지 않다.
+
+위험 거절과 정상 경로를 재현하려면 저장소 루트에서 다음 명령을 실행한다. 마지막 두 명령은 Foundry와 Python 3가 설치된 Bash용이다. E2E 스크립트는 테스트용 로컬 Anvil 체인에서 동작한다.
+
+```powershell
+npm.cmd ci --prefix vault
+python -B -m unittest discover -s vault/agent -p "test_*.py"
+npm.cmd test
+```
+
+```bash
+cd vault
+forge test --no-match-path 'test/fork/*'
+bash script/local/e2e.sh
+```
+
+**추가 MCP 질문 예시**
 
 1. “HashKey Chain에서 HSKSwap 풀을 유동성 순으로 10개 보여줘. TVL을 모르는 풀은 어떤 기준으로 정렬했어?”
 2. “HSKSwap의 WETH/USDT 풀을 찾아서 0.01 WETH를 팔 때 예상 수령량과 가격 충격을 알려줘.”
@@ -193,7 +225,7 @@ $env:MCP_PUBLIC_ORIGIN = 'https://tradenyang.example.org'
 npm.cmd start -w backend
 ```
 
-TLS를 종료하는 리버스 프록시가 공개 Host를 보존하고 `/mcp`를 백엔드에 전달하도록 설정한다. 대시보드까지 호스팅하려면 `/api/pools`, `/api/pools/*`, `/api/liquidity/*`도 전달하고 `npm.cmd run build -w frontend`의 `frontend/dist`를 같은 사이트에서 제공한다. `VITE_MCP_PUBLIC_URL`에 검증된 HTTPS MCP URL을 넣고 프런트엔드를 다시 빌드하면 연결 안내에 반영된다. `MCP_ALLOWED_ORIGINS`에는 꼭 필요한 브라우저 origin만 쉼표로 구분해 추가한다. 프록시 뒤에서는 여러 사용자 요청이 같은 소켓 주소의 호출 한도를 공유할 수 있다.
+TLS를 종료하는 리버스 프록시가 공개 Host를 보존하고 `/mcp`를 백엔드에 전달하도록 설정한다. 대시보드까지 호스팅하려면 `/api/pools`, `/api/pools/*`, `/api/liquidity/*`, `/api/agent/*`도 전달하고 `npm.cmd run build -w frontend`의 `frontend/dist`를 같은 사이트에서 제공한다. `VITE_MCP_PUBLIC_URL`에 검증된 HTTPS MCP URL을 넣고 프런트엔드를 다시 빌드하면 연결 안내에 반영된다. `MCP_ALLOWED_ORIGINS`에는 꼭 필요한 브라우저 origin만 쉼표로 구분해 추가한다. 프록시 뒤에서는 여러 사용자 요청이 같은 소켓 주소의 호출 한도를 공유할 수 있다.
 
 MCP 접근을 제한하려면 `MCP_ACCESS=bearer`와 서버 환경 변수 `MCP_BEARER_TOKEN`을 사용한다. MCP 인증과 호출 제한은 `/mcp`에 적용된다. 대시보드용 `/api/pools`, `/api/pools/*`, `/api/liquidity/*`와 `/health`는 공개 경로이므로 서비스 전체를 비공개로 운영할 경우 프록시에서도 접근을 제한한다. Codex에서는 bearer 값을 클라이언트의 로컬 환경 변수에 설정하고 `--bearer-token-env-var MCP_BEARER_TOKEN`을 등록 명령에 추가한다. 호스팅된 클라이언트의 OAuth 흐름은 별도 통합이 필요하다. bearer 토큰은 서버 및 클라이언트 환경 변수에만 둔다. `MCP_URL`로 SDK 데모의 대상 주소를 지정할 수 있다.
 

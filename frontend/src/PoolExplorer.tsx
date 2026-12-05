@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Liquidity } from './Liquidity';
 import { amountText, defaultFilters, poolListUrl, readJson, shortAddress, tokenName, type CatalogPool, type PoolPage } from './pool-api';
+import './pools.css';
 
 export function PoolExplorer() {
   const [filters, setFilters] = useState(defaultFilters);
@@ -34,9 +35,9 @@ export function PoolExplorer() {
   }
   const data = current?.data;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
-  return <>
+  return <div className="pool-workspace">
     <div className="section-heading"><p className="section-label">HSKSwap V3 · HashKey 메인넷</p>
-      <h2 id="explorer-heading">유동성 풀 탐색</h2><p>토큰명, 심볼, 컨트랙트 주소 또는 토큰 쌍으로 검색하세요.</p></div>
+      <h2 id="explorer-heading">유동성 풀 탐색</h2><p>토큰명·심볼·주소·토큰 쌍으로 풀을 찾으세요. 풀을 선택하면 같은 블록에서 조회한 가격 구간별 유동성, 교환 수량별 가격 충격과 예상 수령량을 확인할 수 있습니다.</p></div>
     <form className="catalog-form" onSubmit={search} role="search" aria-label="유동성 풀 검색">
       <label className="catalog-search">검색어<input type="search" name="search" maxLength={120} placeholder="예: USDT, WHSK/USDT, 0x…" /></label>
       <label>정렬<select name="sortBy" defaultValue="liquidity"><option value="liquidity">유동성(TVL) 순</option>
@@ -47,7 +48,7 @@ export function PoolExplorer() {
       <button className="refresh" type="submit">검색</button>
     </form>
     {!current && <p className="load-state" role="status">HSKSwap 풀 목록을 불러오는 중입니다.</p>}
-    {current?.error && <div role="alert">{current.error} <button className="copy-button" onClick={() => setVersion(v => v + 1)}>목록 다시 조회</button></div>}
+    {current?.error && <div role="alert">{current.error} <button className="pool-control" onClick={() => setVersion(v => v + 1)}>목록 다시 조회</button></div>}
     {data && <>
       <div className="catalog-summary"><p role="status">검색 결과 <b>{data.total}</b>개</p><small>수수료 티어 3000 = 0.30%</small></div>
       {data.coverage && <p className="catalog-note">{data.coverage.complete ? '전체 팩토리 기록 확인' : '현재 확인한 범위'} · {data.catalogTotal}개 풀 · 블록 {data.blockNumber}
@@ -65,11 +66,11 @@ export function PoolExplorer() {
     </>}
     <section id="pool-analysis" className="analysis-section" tabIndex={-1} aria-labelledby="analysis-heading">
       <div className="title"><h2 id="analysis-heading">유동성 풀 분석</h2>{selected &&
-        <button className="copy-button" onClick={() => select()}>기본 풀 보기</button>}</div>
+        <button className="pool-control" onClick={() => select()}>기본 풀 보기</button>}</div>
       {selected && <p className="catalog-note">팩토리에서 확인한 풀입니다. 거래 전 토큰 주소와 컨트랙트 위험을 별도로 확인하세요.</p>}
       <Liquidity key={selected?.poolAddress ?? 'default'} selected={selected} />
     </section>
-  </>;
+  </div>;
 }
 
 export function PoolList({ data, selectedAddress, onSelect }: { data: PoolPage; selectedAddress?: string; onSelect: (pool: CatalogPool) => void }) {
@@ -83,13 +84,13 @@ export function PoolList({ data, selectedAddress, onSelect }: { data: PoolPage; 
         return <tr key={pool.poolAddress} className={selected ? 'selected' : undefined}>
           <th scope="row"><button type="button" className="pair-link" onClick={() => onSelect(pool)}>{pair}</button>
             <code title={pool.poolAddress}>{shortAddress(pool.poolAddress)}</code></th>
-          <td>{amountText(pool.feeTier / 10000)}%</td><td>{active}</td>
+          <td>{amountText(pool.feeTier / 10000)}%</td><td><span className={active === '활성' ? 'pool-state is-active' : 'pool-state'}>{active}</span></td>
           <td>{pool.tvlUsd == null ? '확인 불가' : '$' + amountText(pool.tvlUsd, 2)}{pool.tvlUsd == null && pool.pricedReserveUsd != null &&
             <small>확인된 자산만 ${amountText(pool.pricedReserveUsd, 2)}</small>}</td>
           <td>{pool.volume24hUsd == null ? '확인 불가' : '$' + amountText(pool.volume24hUsd, 2)}
             {pool.volume24hUsd == null && pool.volume24hToken0 != null && <small>{amountText(pool.volume24hToken0)} {tokenName(pool.token0)}</small>}
             {pool.volume24hUsd == null && pool.volume24hToken1 != null && <small>{amountText(pool.volume24hToken1)} {tokenName(pool.token1)}</small>}</td>
-          <td><button type="button" aria-label={pair + ' ' + pool.feeTier / 10000 + '% 풀 분석'} className="copy-button" onClick={() => onSelect(pool)}>{selected ? '선택됨' : '분석'}</button></td>
+          <td><button type="button" aria-label={pair + ' ' + pool.feeTier / 10000 + '% 풀 분석'} className="pool-control" onClick={() => onSelect(pool)}>{selected ? '선택됨' : '분석'}</button></td>
         </tr>;
       })}</tbody>
     </table>

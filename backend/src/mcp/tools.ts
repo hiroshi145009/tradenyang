@@ -10,6 +10,7 @@ import { planPortfolio, portfolioInput } from '../strategies/portfolio.js';
 import { analyzeWallet } from '../market-data/wallet-portfolio.js';
 import { draftInput, prepareTrade, type TradeContext } from '../execution/trade-drafts.js';
 import { registerVaultTools } from './vault-tools.js';
+import { analyzeTradeIntent, intentInput } from './trade-intent.js';
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 const chainId = z.number().int().positive().describe('HashKey Mainnet is chain 177.').optional();
@@ -50,6 +51,10 @@ async function run(action: () => Promise<CallToolResult>): Promise<CallToolResul
 
 export function registerTools(server: McpServer, read = getMarketSnapshot, walletAccess = false, tradeContext?: TradeContext, access: PoolAccess = poolAccess) {
   registerVaultTools(server);
+  server.registerTool('analyze_trade_intent', {
+    description: '자연어 요청을 일회성 거래, 금고 자율운용, 상태·판단 조회로 분류해 전달하세요. 사용자가 밝힌 조건만 채우고 모호한 값은 생략하세요. rebound_dca와 변경된 진입·청산 전략은 설계 전용이며, gongjeong_gap은 기존 고정 전략에만 사용합니다. 직접 주문은 확인 후 지갑 인증 prepare_trade로 이어집니다.',
+    annotations: readOnly, inputSchema: intentInput
+  }, args => run(async () => result(await analyzeTradeIntent(args, read, Boolean(tradeContext)))));
   if (tradeContext) {
     server.registerTool('prepare_trade', {
       description: 'Create a short-lived HSKSwap draft for the authenticated wallet. Checks its balance, allowance, exact quote and risk limits. Approval and wallet signing are required for any future execution.',
@@ -87,7 +92,8 @@ export function registerTools(server: McpServer, read = getMarketSnapshot, walle
     pools: [market], poolListScope: '기본 풀 예시. 전체 Factory 목록은 discover_pools로 페이지별 조회합니다.',
     features: { poolDiscovery: true, poolAnalysis: true, swapQuotes: true, directFeeTierComparison: true, multiHop: false, multiDexComparison: false,
       portfolioAnalysis: true, portfolioPlanning: true, walletAnalysis: walletAccess, tradePreparation: Boolean(tradeContext),
-      tradeStatus: Boolean(tradeContext), liveExecution: false, crossChain: false },
+      tradeStatus: Boolean(tradeContext), tradeIntent: true, agentDecision: true, vaultStatus: true, agentMarketPreflight: true,
+      liveExecution: false, crossChain: false },
     coverage: 'HashKey 메인넷 HSKSwap V3 Factory의 등록 풀을 분석합니다. 포트폴리오와 지갑 분석은 심사된 토큰, 거래 초안은 WHSK/USDT 3000 경로에 한정됩니다.' }));
 
   server.registerTool('plan_portfolio', {

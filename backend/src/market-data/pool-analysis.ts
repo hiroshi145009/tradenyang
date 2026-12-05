@@ -1,4 +1,4 @@
-import { formatUnits, maxInt256, parseUnits } from 'viem';
+import { formatUnits, maxInt256, parseUnits, type Address } from 'viem';
 import { analysisConfig as cfg } from '../blockchain/hskSwap.js';
 import type { MarketSnapshot } from './liquidity.js';
 import { blockFreshness } from './liquidity-math.js';
@@ -72,7 +72,8 @@ export function resolvePoolToken(pool: Pool, value: string) {
   if (!bySymbol.length) throw new MarketInputError('UNSUPPORTED_TOKEN', 'The input token is outside the selected pool.');
   return bySymbol[0];
 }
-export async function swapQuote(snapshot: MarketSnapshot, tokenIn: string, amountIn: string, tolerance?: number) {
+export async function swapQuote(snapshot: MarketSnapshot, tokenIn: string, amountIn: string, tolerance?: number,
+  options: { now?: () => number; quoter?: Address } = {}) {
   const { pool } = snapshot;
   const buy = resolvePoolToken(pool, tokenIn).address.toLowerCase() === pool.quote.address.toLowerCase();
   const [input, output] = buy ? [pool.quote, pool.base] : [pool.base, pool.quote];
@@ -80,15 +81,16 @@ export async function swapQuote(snapshot: MarketSnapshot, tokenIn: string, amoun
   const context = { dexId: market.dexId, dexName: market.dexName, poolAddress: pool.poolAddress, route: [input.address, pool.poolAddress, output.address],
     inputToken: input.symbol, outputToken: output.symbol, amountIn, feeTier: pool.fee, swapFeePct: pool.fee / 10000,
     activeLiquidity: pool.active, activeAtCurrentTick: BigInt(pool.active) > 0n,
-    blockNumber: pool.block, blockHash: pool.blockHash, blockTime: pool.blockTime, dataSource: pool.source, quoter: cfg.quoter,
+    blockNumber: pool.block, blockHash: pool.blockHash, blockTime: pool.blockTime, dataSource: pool.source, quoter: options.quoter ?? cfg.quoter,
     slippageToleranceBps: tolerance ?? null, estimatedGasCost: null, netExpectedOutput: null, liveExecution: false };
   const unavailable = { expectedAmountOut: null, minimumAmountOut: null, priceImpactPct: null, estimatedGasUnits: null };
   const stale = () => ({ ...context, ...unavailable, availability: 'STALE_BLOCK',
     quoteTimestamp: null, reason: 'The latest RPC block is outside the freshness window.' } as const);
-  if (quality(pool).staleBlock) return stale();
+  const now = options.now ?? Date.now;
+  if (quality(pool, now()).staleBlock) return stale();
   const quote = await snapshot.quote(units, buy);
-  if (quality(pool).staleBlock) return stale();
-  const quoteTimestamp = new Date().toISOString();
+  if (quality(pool, now()).staleBlock) return stale();
+  const quoteTimestamp = new Date(now()).toISOString();
   if (quote.status !== 'Quoted') return { ...context, ...unavailable, availability: quote.status,
     quoteTimestamp, reason: quote.reason } as const;
   const out = parseUnits(quote.received, output.decimals);

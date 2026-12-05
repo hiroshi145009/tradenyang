@@ -6,3 +6,6 @@ broadcast/
 .env.*
 !.env.example
 *.log
+__pycache__/
+data/decision.json
+data/decision.json.lock

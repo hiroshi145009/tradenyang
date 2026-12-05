@@ -31,6 +31,8 @@
 
 ### 기본 풀과 배포 주소의 이전 검증
 
+2026-12-05 KST, Codex CLI에서 `analyze_trade_intent`를 호출해 HashKey 메인넷(177) 블록 `31054429`의 HSKSwap WHSK/USDT 0.30% 직접 풀을 확인했다. 100 USDT를 입력했을 때 예상 수령량은 약 1,407.692 WHSK였고, 허용 슬리피지 50 bps에서 최소 수령량은 약 1,400.654 WHSK였다. 이 실측은 읽기 전용 Quoter 시뮬레이션이다. 같은 세션에서 `get_agent_decision`은 설정된 메인넷 금고가 없어 실제 운용 기록을 제시할 수 없다고 응답했다. [해당 블록](https://hsk.blockscout.com/block/31054429)
+
 2026-12-03 02:38:23 KST, 메인넷 블록 `30942984`에서 기존 수집기로 다시 확인했다. 공식 RPC에서 체인 ID 177을 읽고, Factory의 `getPool(WHSK, USDT, 3000)` 결과와 등록 풀을 대조했다. 풀·Router·Quoter의 `factory()`, 풀의 토큰 순서·수수료, 토큰별 decimals(18, 6), 잔액과 현재 가격 구간을 같은 블록에서 읽었다. QuoterV2의 1,000 USDT 입력 견적은 12,372.002533180609894386 WHSK였고 수수료 포함 가격 충격은 0.536981%였다. HSK/USD 피드는 유효 시간을 초과하여 USD TVL은 계산할 수 없었다. 조회 종료 시 블록 해시를 재확인했다. 검증 범위는 단일 풀의 읽기와 교환 시뮬레이션까지다. [메인넷 블록](https://hsk.blockscout.com/block/30942984) · [공개 RPC](https://mainnet.hsk.xyz)
 
 같은 날 블록 `30943505`에서 인증된 MCP의 주소 분석을 공개 WHSK/USDT 풀 주소로 검증했다. WHSK와 USDT 각각의 `balanceOf(pool)`가 대시보드 수집기의 동일 블록 잔액과 일치했고, USDT의 `allowance(pool, Router)` 읽기에 성공했다. 단일 피드 만료로 지원 자산의 USD 합계는 비어 있었다. 개인 지갑·소유권·토큰 승인은 이 검증의 범위 밖이다. [메인넷 블록](https://hsk.blockscout.com/block/30943505)

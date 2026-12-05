@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readVaultRounds, readVaultStatus, type VaultClient } from '../src/vault/qc-vault.js';
+import { observeVault, readVaultRounds, readVaultStatus, type VaultClient, type VaultRpc } from '../src/vault/qc-vault.js';
+import { analysisConfig as market } from '../src/blockchain/hskSwap.js';
 
 const vault = '0x3333333333333333333333333333333333333333';
 const policy = { horizon: 7200, twapWindow: 600, resolveGrace: 21600, deadbandTicks: 5, tier1Rounds: 30, tier1MinEvents: 8, tier1ZX1000: 1645,
@@ -53,4 +54,25 @@ test('rounds come back newest first, with scores only for settled rounds', async
   assert.deepEqual(r.rounds.map(x => [x.id, x.state, x.outcome, x.scoreDiff]), [[1, 'Open', null, null], [0, 'Scored', 'up', -0.4684]]);
   assert.equal(r.rounds[1].tickChange, 60);
   assert.deepEqual(r.rounds[0].forecastPct, { down: 17.27, flat: 77.25, up: 5.48 });
+});
+
+test('live authority observations use a canonical HashKey block and check cooldown and the daily loss', async () => {
+  const time = BigInt(Math.floor(Date.now() / 1000));
+  const block = { number: 100n, hash: ('0x' + 'ab'.repeat(32)) as `0x${string}`, timestamp: time };
+  const fixture = fake({ ...base, pool: market.pool, router: market.router, base: market.quote.address, asset: market.base.address,
+    poolFee: market.fee, limits: [100_000_000n, 60, 50, 100, 100, 100], lastTradeTime: time - 1n,
+    dayIndex: time / 86400n, dayStartNav: 80_000_000n });
+  const rpc: VaultRpc = { getChainId: async () => 177, getBlock: async () => block, readContract: args => {
+    assert.equal(args.blockNumber, block.number);
+    return fixture.readContract(args);
+  } };
+  const observed = await observeVault(vault, undefined, rpc);
+  assert.ok('canAddRiskNow' in observed && !observed.canAddRiskNow);
+  assert.ok('blockers' in observed && observed.blockers.some(m => m.includes('손실')));
+  assert.ok('blockers' in observed && observed.blockers.some(m => m.includes('대기')));
+  await assert.rejects(observeVault(vault, undefined, { ...rpc, getChainId: async () => 1 }));
+  await assert.rejects(observeVault(vault, undefined, { ...rpc, readContract: async args =>
+    args.functionName === 'asset' ? vault : rpc.readContract(args) }));
+  await assert.rejects(observeVault(vault, undefined, { ...rpc, getBlock: async args =>
+    args.blockNumber ? { ...block, hash: '0xba' } : block }));
 });

@@ -28,7 +28,9 @@ contracts는 독립 workspace이며 로컬 Solidity 예제로 도구 체인만 �
 
 거래 실행과 리스크 통제는 `vault/`의 금고 컨트랙트 `QCVault`가 맡는다. 에이전트는 2시간마다 WHSK/USDT 풀의 하락·보합·상승 확률을 금고에 제출하고, 금고는 만기 시각의 풀 TWAP으로 결과를 확정해 Brier 점수로 채점한다. 금고는 단측 t 검정으로 에이전트에게 거래 한도를 열어 주고, CUSUM 관리도로 성적을 감시하다가 한계를 넘으면 에이전트를 정지시킨다. 에이전트 키로는 출금할 수 없다.
 
-이 서버는 `backend/src/vault/qc-vault.ts`에서 viem으로 금고를 읽고, `backend/src/mcp/vault-tools.ts`의 MCP 도구 두 개로 결과를 제공한다. 서버는 금고에 쓰지 않는다. 금고 주소는 `QC_VAULT_ADDRESS`, RPC는 `QC_VAULT_RPC_URL`로 지정한다.
+서버는 viem으로 체인 ID와 금고의 풀·라우터·토큰을 확인하고, 금고 상태와 권한을 한 블록에서 읽어 해시를 재확인한다. `get_agent_vault_status`와 `get_agent_vault_rounds`는 이 데이터를 사용한다. `get_agent_decision`은 같은 금고와 체인에 연결된 에이전트가 원자적으로 저장한 판단 파일에서 공개 필드만 읽는다. 시장 시각, 판단 시각, 제출 상태를 구분한다. 금고 주소는 `QC_VAULT_ADDRESS`, RPC는 `QC_VAULT_RPC_URL`로 지정한다.
+
+`analyze_trade_intent`에서 일회성 요청은 풀의 실제 가격 충격·규모를 검토한 뒤 지갑별 `prepare_trade`로 연결된다. 자율운용 요청은 운용 예산, 1회 한도와 원하는 전략을 검토하는 초안이다. 금고 자격 한도는 자율운용 경로에서만 사용한다. Python 에이전트는 자체 신호를 평가하고 `POST /api/agent/preflight`의 검사 결과를 받아 실제 Vault 호출 전에 시뮬레이션한다. 화면의 검사도 같은 읽기 전용 서비스를 쓴다.
 
 | 구성 요소 | 위치 | 책임 |
 |---|---|---|
